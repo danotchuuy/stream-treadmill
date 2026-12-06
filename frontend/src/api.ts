@@ -49,10 +49,13 @@ export interface LiveState {
   heartRate: number;
   movingSec: number;
   viewerControl: boolean;
+  paused: boolean;
   scan: { kind: string; running: boolean; error: string; devices: FoundDevice[] };
   twitch: PlatformStatus;
   kick: PlatformStatus;
   log: LogEntry[];
+  /** Per action ID: whether viewers can use it right now, and if not, why. */
+  actions: Record<string, { available: boolean; reason: string }>;
   units: Units;
   overlay: OverlayOptions;
 }
@@ -111,6 +114,32 @@ export async function api<T = unknown>(method: "GET" | "POST" | "PUT", path: str
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error((data as { error?: string }).error ?? `Request failed (${res.status})`);
   return data as T;
+}
+
+export interface UpdateStatus {
+  current: string;
+  latest: string;
+  available: boolean;
+  notes: string;
+  pageUrl: string;
+  state: "idle" | "checking" | "downloading" | "restarting" | "error";
+  progress: number;
+  error: string;
+  checked: string;
+  canInstall: boolean;
+}
+
+/** Update status, refreshed often while an update is in progress. */
+export function useUpdateStatus(): [UpdateStatus | null, (s: UpdateStatus) => void] {
+  const [status, setStatus] = useState<UpdateStatus | null>(null);
+  const busy = status !== null && status.state !== "idle" && status.state !== "error";
+  useEffect(() => {
+    const load = () => api<UpdateStatus>("GET", "/api/update").then(setStatus, () => {});
+    load();
+    const id = setInterval(load, busy ? 1000 : 5 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [busy]);
+  return [status, setStatus];
 }
 
 /** The diagnostic log as plain text. */

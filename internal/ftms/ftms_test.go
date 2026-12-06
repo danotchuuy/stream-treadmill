@@ -59,6 +59,10 @@ func TestCommands(t *testing.T) {
 	if got := SetTargetInclination(-1.5); !bytes.Equal(got, []byte{0x03, 0xF1, 0xFF}) {
 		t.Fatalf("% x", got)
 	}
+	if !bytes.Equal(StartOrResume(), []byte{0x07}) || !bytes.Equal(Stop(), []byte{0x08, 0x01}) ||
+		!bytes.Equal(Pause(), []byte{0x08, 0x02}) {
+		t.Fatal("start/stop encoding")
+	}
 	r, ok := ParseResponse([]byte{0x80, 0x02, 0x01})
 	if !ok || r.RequestOp != OpSetSpeed || r.Err() != nil {
 		t.Fatalf("%+v", r)

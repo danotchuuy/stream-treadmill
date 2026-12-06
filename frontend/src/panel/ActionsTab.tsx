@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Action, ActionType, api, Config, fromUserSpeed, speedUnit, toUserSpeed } from "../api";
-import { Card, Num, TabProps } from "./shared";
+import { Card, Num, StatusDot, TabProps } from "./shared";
 
 const typeLabels: Record<ActionType, string> = {
   speed_delta: "Change speed by",
@@ -40,11 +40,14 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
   return (
     <>
       <p className="hint">
-        Each action is triggered by a channel reward with the same name. Use “Create reward” so the app owns the reward:
-        that lets it refund viewers automatically when an action can’t run (viewer control off, cooldown, limit reached).
+        Each action is triggered by a channel reward with the same name. Use “Create reward” so the app owns the reward.
+        It then shows the reward to viewers only while it would work (hidden when viewer control is off, the action is
+        disabled, or the treadmill is already at that limit), sets the cooldown on Twitch, and refunds anything it has
+        to refuse. Twitch only displays cooldowns of 60 seconds or more.
       </p>
       {draft.map((a) => {
         const isSpeed = a.type.startsWith("speed");
+        const status = state.actions[a.id];
         return (
           <Card
             key={a.id}
@@ -56,6 +59,12 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
               </label>
             }
           >
+            <p className="status">
+              <StatusDot status={status?.available ? "connected" : "disconnected"} />
+              {status?.available
+                ? "Offered to viewers"
+                : `Hidden from viewers: ${status?.reason ?? "save your actions first"}`}
+            </p>
             <div className="row">
               <label className="field grow">
                 Reward name

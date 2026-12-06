@@ -6,6 +6,10 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"os"
+	"slices"
+	"sync/atomic"
+	"time"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -17,6 +21,7 @@ import (
 	"github.com/danotchuuy/stream-treadmill/internal/core"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
 	"github.com/danotchuuy/stream-treadmill/internal/server"
+	"github.com/danotchuuy/stream-treadmill/internal/update"
 )
 
 func fatal(msg string) {
@@ -42,11 +47,25 @@ func main() {
 	srv := &server.Server{Port: store.Get().Port, Assets: frontend.Dist()}
 	app := core.New(store, srv.KickRedirectURI())
 	srv.App = app
-	l, err := srv.Listen()
+	update.Cleanup()
+	wait := time.Duration(0)
+	if slices.Contains(os.Args[1:], update.AfterUpdateFlag) {
+		wait = 20 * time.Second // the previous build is still shutting down
+	}
+	l, err := srv.ListenRetry(wait)
 	if err != nil {
 		fatal("Could not open the local port (is Stream Treadmill already running?): " + err.Error())
 		return
 	}
+	var window atomic.Pointer[context.Context]
+	srv.Update = &update.Manager{Current: diag.Version, Quit: func() {
+		if ctx := window.Load(); ctx != nil {
+			runtime.Quit(*ctx) // runs OnShutdown, then the process exits
+		} else {
+			os.Exit(0)
+		}
+	}}
+	go srv.Update.Run()
 	go func() { _ = srv.Serve(l) }()
 	app.Start()
 
@@ -71,6 +90,7 @@ func main() {
 			Assets:  frontend.Dist(),
 			Handler: bootstrap,
 		},
+		OnStartup:  func(ctx context.Context) { window.Store(&ctx) },
 		OnShutdown: func(context.Context) { app.Close() },
 	})
 	if err != nil {

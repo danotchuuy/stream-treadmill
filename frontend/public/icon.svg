@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#9478ff"/>
+      <stop offset="1" stop-color="#5132c8"/>
+    </linearGradient>
+  </defs>
+  <rect x="32" y="32" width="960" height="960" rx="216" fill="url(#bg)"/>
+  <!-- broadcast arcs: the "stream" half of the name -->
+  <g fill="none" stroke="#fff" stroke-width="44" stroke-linecap="round" opacity="0.9">
+    <path d="M300 372a112 112 0 0 1 0-168"/>
+    <path d="M228 440a208 208 0 0 1 0-304"/>
+  </g>
+  <circle cx="372" cy="288" r="44" fill="#fff"/>
+  <!-- treadmill: inclined deck, upright post and console handle -->
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M196 772L800 664" stroke-width="112"/>
+    <path d="M800 664L716 300" stroke-width="60"/>
+    <path d="M716 300L560 328" stroke-width="60"/>
+  </g>
+  <!-- belt rollers -->
+  <circle cx="196" cy="772" r="26" fill="#5132c8"/>
+  <circle cx="800" cy="664" r="26" fill="#5132c8"/>
+</svg>

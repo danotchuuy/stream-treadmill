@@ -10,19 +10,19 @@ Bluetooth treadmill, with a web overlay for OBS showing speed, distance, incline
 
 ## Build
 
-Requirements: Go 1.26+, Node 22+, and on Windows the WebView2 runtime (preinstalled on Windows 10/11).
-
-```sh
-go install github.com/wailsapp/wails/v2/cmd/wails@latest
-wails build            # -> build/bin/StreamTreadmill.exe
-```
-
-Without the Wails CLI (this also cross-compiles from Linux or macOS):
+Requirements: Go 1.26+, Node 22+, and on Windows the WebView2 runtime (preinstalled on Windows 10/11). This also
+cross-compiles from Linux or macOS.
 
 ```sh
 cd frontend && npm install && npm run build && cd ..
-GOOS=windows GOARCH=amd64 go build -tags desktop,production -ldflags "-s -w -H windowsgui" -o StreamTreadmill.exe .
+GOOS=windows GOARCH=amd64 go build -tags desktop,production \
+  -ldflags "-s -w -H windowsgui -X github.com/danotchuuy/stream-treadmill/internal/diag.Version=v0.0.0" \
+  -o StreamTreadmill.exe .
 ```
+
+The icon and Windows manifest come from the committed `rsrc_windows_amd64.syso`. To change the icon, edit
+`build/appicon.svg`, export it to `build/appicon.png` (1024 px), and run `go run ./cmd/mkwinres`. `wails build` is not
+used: it generates its own resource file, which collides with this one.
 
 ## Develop
 
@@ -46,8 +46,10 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
    points require Affiliate or Partner.
 3. **Kick:** create an app in Kick's developer settings with redirect URL `http://localhost:47821/api/kick/callback`
    and the user-read and channel-rewards read/write scopes, then paste its Client ID and Secret.
-4. **Actions:** edit the actions, save, and press **Create reward** for each platform. A reward the app created can be
-   refunded automatically when an action is refused. Rewards you create by hand also work if the title matches the
+4. **Actions:** edit the actions, save, and press **Create reward** for each platform. The app keeps a reward it
+   created in step with the action: it is shown to viewers only while it would work (viewer control on, action
+   enabled, treadmill connected and not already at that limit), its cooldown is set on Twitch, and it is refunded
+   automatically when an action is refused. All of them are hidden when the app closes. Rewards you create by hand also work if the title matches the
    action name, but are not refunded on Twitch.
 5. **OBS:** add a Browser source pointing at `http://127.0.0.1:47821/overlay` (about 840 × 120; add `?layout=column`
    for a vertical stack).
@@ -88,6 +90,11 @@ Notes:
 - Kick only delivers events to public webhooks, which a desktop app cannot receive. The app polls Kick's pending
   redemptions every 3 seconds instead, so Kick rewards must use the request queue (not "skip queue"), and Kick
   redemptions show a viewer ID rather than a username.
+- The app checks this repository's GitHub releases at start-up and every six hours and offers "Install and restart"
+  when a newer one exists. It never installs on its own, and it rejects a download that does not match the SHA-256
+  digest GitHub publishes for the asset. Builds are not code-signed. For the updater to see a release, tag it
+  `vX.Y.Z`, attach the build as `StreamTreadmill.exe`, and build with
+  `-ldflags "-X github.com/danotchuuy/stream-treadmill/internal/diag.Version=vX.Y.Z"`.
 - Settings → Diagnostics shows a log of every Bluetooth, Twitch and Kick step (also saved as `diagnostics.log` beside
   the config, and served at `GET /api/diagnostics`). It holds device names and addresses and channel names, but no
   tokens or sign-in codes.

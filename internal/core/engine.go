@@ -10,12 +10,15 @@ import (
 
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/ftms"
+	"github.com/danotchuuy/stream-treadmill/internal/treadmill"
 )
 
 // targetFresh is how long a commanded target is trusted over telemetry. The
 // belt takes a while to reach a new speed, and stacking a second change on
 // the lagging telemetry value would lose the first one.
 const targetFresh = 30 * time.Second
+
+const cooldownGrace = 3 * time.Second
 
 type target struct {
 	value float64
@@ -85,40 +88,10 @@ func (a *App) apply(c change, gen int) (applied float64, err error) {
 		return 0, errors.New("the treadmill is not connected")
 	}
 	gen = a.devGen
-	info := dev.Info()
-	now := time.Now()
-	var base float64
-	if c.incline {
-		base = a.st.InclinePct
-		if t := a.engine.incline; t != nil && (!a.engine.inclineSeen || now.Sub(t.at) < targetFresh) {
-			base = t.value
-		}
-	} else {
-		base = a.st.SpeedKmh
-		if c.needMoving && base < 0.5 {
-			a.mu.Unlock()
-			return 0, errors.New("the belt is stopped")
-		}
-		if t := a.engine.speed; t != nil && now.Sub(t.at) < targetFresh {
-			base = t.value
-		}
-	}
+	base, want, err := a.planLocked(c, limits, dev.Info())
 	a.mu.Unlock()
-
-	want := c.value
-	if c.delta {
-		want += base
-	}
-	if c.incline {
-		want, err = clampTo(want, limits.MinInclinePct, limits.MaxInclinePct, info.Incline)
-	} else {
-		want, err = clampTo(want, limits.MinSpeedKmh, limits.MaxSpeedKmh, info.Speed)
-	}
 	if err != nil {
 		return 0, err
-	}
-	if math.Abs(want-base) < 0.05 {
-		return 0, errors.New("already at the limit")
 	}
 	if c.incline {
 		err = dev.SetIncline(want)
@@ -142,6 +115,45 @@ func (a *App) apply(c change, gen int) (applied float64, err error) {
 	return want - base, nil
 }
 
+// planLocked works out what a change would do right now: the value it starts
+// from, the value it would command, or why it cannot run. It has no side
+// effects, so it also decides whether a reward should be offered to viewers.
+func (a *App) planLocked(c change, limits config.Limits, info treadmill.Info) (base, want float64, err error) {
+	now := time.Now()
+	// Viewers only ever act on a moving belt, so nothing changes while the
+	// operator is paused or stopped. The operator's own controls are exempt.
+	if c.needMoving && a.st.SpeedKmh < 0.5 {
+		return 0, 0, errors.New("the belt is stopped")
+	}
+	if c.incline {
+		base = a.st.InclinePct
+		if t := a.engine.incline; t != nil && (!a.engine.inclineSeen || now.Sub(t.at) < targetFresh) {
+			base = t.value
+		}
+	} else {
+		base = a.st.SpeedKmh
+		if t := a.engine.speed; t != nil && now.Sub(t.at) < targetFresh {
+			base = t.value
+		}
+	}
+	want = c.value
+	if c.delta {
+		want += base
+	}
+	if c.incline {
+		want, err = clampTo(want, limits.MinInclinePct, limits.MaxInclinePct, info.Incline)
+	} else {
+		want, err = clampTo(want, limits.MinSpeedKmh, limits.MaxSpeedKmh, info.Speed)
+	}
+	if err != nil {
+		return 0, 0, err
+	}
+	if math.Abs(want-base) < 0.05 {
+		return 0, 0, errors.New("already at the limit")
+	}
+	return base, want, nil
+}
+
 // SetSpeed and SetIncline are the operator's manual controls. They are still
 // bounded by the safety limits.
 func (a *App) SetSpeed(kmh float64) error {
@@ -155,6 +167,50 @@ func (a *App) SetIncline(pct float64) error {
 	a.engine.cmdMu.Lock()
 	defer a.engine.cmdMu.Unlock()
 	_, err := a.apply(change{incline: true, value: pct}, -1)
+	return err
+}
+
+// StartBelt, PauseBelt and StopBelt are operator-only controls; no viewer
+// action can reach them. Pausing and stopping also cancel pending timed
+// undos, so nothing changes a belt the operator has just halted.
+func (a *App) StartBelt() error { return a.beltCommand("Start treadmill") }
+
+func (a *App) PauseBelt() error { return a.beltCommand("Pause treadmill") }
+
+func (a *App) StopBelt() error { return a.beltCommand("Stop treadmill") }
+
+func (a *App) beltCommand(name string) error {
+	a.engine.cmdMu.Lock()
+	defer a.engine.cmdMu.Unlock()
+	a.mu.Lock()
+	dev := a.dev
+	if name != "Start treadmill" {
+		a.engine.cancelReverts()
+	}
+	a.engine.speed = nil // the treadmill picks its own speed from here
+	a.mu.Unlock()
+
+	err := errors.New("the treadmill is not connected")
+	if dev != nil {
+		switch name {
+		case "Start treadmill":
+			err = dev.Start()
+		case "Pause treadmill":
+			err = dev.Pause()
+		default:
+			err = dev.Stop()
+		}
+	}
+	e := LogEntry{Platform: "panel", User: "you", Action: name, OK: err == nil, Message: "done"}
+	if err != nil {
+		e.Message = err.Error()
+	}
+	a.update(func(st *State) {
+		if err == nil {
+			st.Paused = name == "Pause treadmill"
+		}
+		a.logLocked(e)
+	})
 	return err
 }
 
@@ -206,7 +262,9 @@ func (a *App) run(act config.Action, viewer bool) error {
 			err = errors.New("this action is disabled")
 		case now.Sub(a.engine.lastAny) < time.Duration(limits.CooldownSec)*time.Second:
 			err = errors.New("on cooldown")
-		case now.Sub(a.engine.lastBy[act.ID]) < time.Duration(act.CooldownSec)*time.Second:
+		// Twitch enforces the same cooldown itself, timed from the redemption
+		// rather than from when it reached us, so allow for that delay.
+		case now.Sub(a.engine.lastBy[act.ID]) < time.Duration(act.CooldownSec)*time.Second-cooldownGrace:
 			err = errors.New("this action is on cooldown")
 		}
 		a.mu.Unlock()
@@ -228,7 +286,8 @@ func (a *App) run(act config.Action, viewer bool) error {
 	}
 	if act.DurationSec > 0 {
 		gen := a.devGen
-		undo := change{incline: c.incline, delta: true, value: -applied}
+		// needMoving: an undo must never restart a belt stopped meanwhile.
+		undo := change{incline: c.incline, delta: true, value: -applied, needMoving: true}
 		var t *time.Timer
 		t = time.AfterFunc(time.Duration(act.DurationSec)*time.Second, func() {
 			a.mu.Lock()

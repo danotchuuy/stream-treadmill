@@ -369,3 +369,19 @@ code {
   white-space: pre;
   resize: vertical;
 }
+
+.banner.info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: #1d2440;
+  border-bottom-color: #343f6e;
+}
+
+button.stop {
+  background: #c93c3c;
+  border-color: #c93c3c;
+  color: #fff;
+  font-weight: 600;
+}

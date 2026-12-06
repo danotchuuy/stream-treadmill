@@ -35,5 +35,10 @@ type Device interface {
 	Info() Info
 	SetSpeed(kmh float64) error
 	SetIncline(pct float64) error
+	// Start starts or resumes the belt, Pause halts it keeping the session,
+	// and Stop halts it and ends the session.
+	Start() error
+	Pause() error
+	Stop() error
 	Close() error
 }

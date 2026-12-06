@@ -1,8 +1,8 @@
 import { useEffect, useState } from "react";
-import { api, fetchDiagnostics, Config, fromUserSpeed, Limits, OverlayOptions, speedUnit, toUserSpeed, Units } from "../api";
+import { api, fetchDiagnostics, UpdateStatus, Config, fromUserSpeed, Limits, OverlayOptions, speedUnit, toUserSpeed, Units } from "../api";
 import { Card, Num, TabProps } from "./shared";
 
-export function SettingsTab({ config, setConfig, run }: TabProps) {
+export function SettingsTab({ config, setConfig, run, update, setUpdate }: TabProps) {
   const [draft, setDraft] = useState(config);
   const [copied, setCopied] = useState(false);
   const [diag, setDiag] = useState("");
@@ -100,6 +100,30 @@ export function SettingsTab({ config, setConfig, run }: TabProps) {
             </label>
           ))}
         </div>
+      </Card>
+
+      <Card title="Updates">
+        <p className="status">
+          Installed version: {update?.current ?? "unknown"}.{" "}
+          {update?.state === "checking" && "Checking…"}
+          {update?.state === "idle" && update.checked.startsWith("0001") && "Not checked yet."}
+          {update?.state === "idle" && !update.checked.startsWith("0001") &&
+            (update.available ? `Version ${update.latest} is available.` : "You have the latest version.")}
+        </p>
+        {update?.error && <p className="bad-text">{update.error}</p>}
+        {update && !update.canInstall && (
+          <p className="hint">This build can’t update itself; new versions come from the releases page.</p>
+        )}
+        <div className="row">
+          <button onClick={() => run(async () => setUpdate(await api<UpdateStatus>("POST", "/api/update/check")))}>
+            Check for updates
+          </button>
+        </div>
+        <p className="hint">
+          The app checks GitHub when it starts and every six hours. It never installs anything until you press
+          “Install and restart”, and it only accepts a download that matches the checksum GitHub publishes for the
+          release.
+        </p>
       </Card>
 
       <Card title="Diagnostics">

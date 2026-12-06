@@ -469,6 +469,12 @@ func (t *bleTreadmill) SetSpeed(kmh float64) error {
 	return t.command(ftms.SetTargetSpeed(kmh))
 }
 
+func (t *bleTreadmill) Start() error { return t.command(ftms.StartOrResume()) }
+
+func (t *bleTreadmill) Pause() error { return t.command(ftms.Pause()) }
+
+func (t *bleTreadmill) Stop() error { return t.command(ftms.Stop()) }
+
 func (t *bleTreadmill) SetIncline(pct float64) error {
 	return t.command(ftms.SetTargetInclination(pct))
 }

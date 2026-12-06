@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api, Config, useLiveState } from "../api";
+import { api, Config, openExternal, UpdateStatus, useLiveState, useUpdateStatus } from "../api";
 import { ActionsTab } from "./ActionsTab";
 import { Dashboard } from "./Dashboard";
 import { DevicesTab } from "./DevicesTab";
@@ -19,6 +19,7 @@ function App() {
   const [config, setConfig] = useState<Config | null>(null);
   const [tab, setTab] = useState<Tab>("Dashboard");
   const [error, setError] = useState("");
+  const [update, setUpdate] = useUpdateStatus();
 
   const run: Run = useCallback(async (fn) => {
     try {
@@ -38,7 +39,8 @@ function App() {
   if (!state || !config) {
     return <div className="loading">{error || "Starting…"}</div>;
   }
-  const props = { state, config, setConfig, run };
+  const props = { state, config, setConfig, run, update, setUpdate };
+  const installing = update?.state === "downloading" || update?.state === "restarting";
   return (
     <div className="app">
       <header>
@@ -60,6 +62,26 @@ function App() {
         </label>
       </header>
       {!online && <div className="banner">Lost connection to the app. Reconnecting…</div>}
+      {update?.available && (
+        <div className="banner info">
+          {update.state === "downloading" && `Downloading ${update.latest}… ${Math.round(update.progress * 100)}%`}
+          {update.state === "restarting" && `Restarting into ${update.latest}…`}
+          {!installing && (
+            <>
+              Version {update.latest} is available (you have {update.current}).
+              {update.canInstall && (
+                <button
+                  className="primary"
+                  onClick={() => run(async () => setUpdate(await api<UpdateStatus>("POST", "/api/update/install")))}
+                >
+                  Install and restart
+                </button>
+              )}
+              <button onClick={() => openExternal(update.pageUrl)}>What’s new</button>
+            </>
+          )}
+        </div>
+      )}
       {error && (
         <div className="banner" role="alert">
           {error}

@@ -6,12 +6,14 @@ package main
 import (
 	"flag"
 	"log"
+	"os"
 
 	"github.com/danotchuuy/stream-treadmill/frontend"
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
 	"github.com/danotchuuy/stream-treadmill/internal/server"
+	"github.com/danotchuuy/stream-treadmill/internal/update"
 )
 
 func main() {
@@ -30,6 +32,11 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	srv.Update = &update.Manager{Current: diag.Version, Quit: func() {
+		app.Close()
+		os.Exit(0)
+	}}
+	go srv.Update.Run()
 	app.Start()
 	defer app.Close()
 	log.Printf("control panel: %s   overlay: %s/overlay", srv.BaseURL(), srv.BaseURL())

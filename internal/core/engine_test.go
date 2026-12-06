@@ -10,7 +10,9 @@ import (
 )
 
 type fakeDev struct {
-	speed, incline []float64
+	speed, incline   []float64
+	started, stopped int
+	paused           int
 }
 
 func (f *fakeDev) Info() treadmill.Info {
@@ -19,6 +21,9 @@ func (f *fakeDev) Info() treadmill.Info {
 func (f *fakeDev) SetSpeed(v float64) error   { f.speed = append(f.speed, v); return nil }
 func (f *fakeDev) SetIncline(v float64) error { f.incline = append(f.incline, v); return nil }
 func (f *fakeDev) Close() error               { return nil }
+func (f *fakeDev) Start() error               { f.started++; return nil }
+func (f *fakeDev) Stop() error                { f.stopped++; return nil }
+func (f *fakeDev) Pause() error               { f.paused++; return nil }
 
 func newTestApp(t *testing.T, speed float64) (*App, *fakeDev) {
 	t.Helper()
@@ -119,5 +124,78 @@ func TestTimedUndo(t *testing.T) {
 	time.Sleep(1300 * time.Millisecond)
 	if len(dev.incline) != 3 {
 		t.Fatalf("undo ran after disarm: %v", dev.incline)
+	}
+}
+
+func TestActionStatusHidesWhatCannotRun(t *testing.T) {
+	a, _ := newTestApp(t, 5) // at the device maximum of 5 km/h
+	err := a.Store.Update(func(c *config.Config) {
+		c.Actions = append(c.Actions,
+			config.Action{ID: "down", Name: "Slow Down", Enabled: true, Type: config.SpeedDelta, Value: -1},
+			config.Action{ID: "inc-down", Name: "Incline Down", Enabled: true, Type: config.InclineDelta, Value: -1},
+		)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status := func(id string) ActionStatus { return a.Snapshot().Actions[id] }
+
+	if s := status("up"); s.Available || s.Reason != "viewer control is off" {
+		t.Fatalf("disarmed: %+v", s)
+	}
+	a.SetViewerControl(true)
+	if s := status("up"); s.Available || s.Reason != "already at the limit" {
+		t.Fatalf("speed up at max speed: %+v", s)
+	}
+	if s := status("down"); !s.Available {
+		t.Fatalf("slow down at max speed: %+v", s)
+	}
+	if s := status("inc-down"); s.Available { // incline is 0, the minimum
+		t.Fatalf("incline down at min incline: %+v", s)
+	}
+	if s := status("cool"); !s.Available { // incline up from 0
+		t.Fatalf("incline up at min incline: %+v", s)
+	}
+	if s := status("off"); s.Available || s.Reason != "disabled" {
+		t.Fatalf("disabled action: %+v", s)
+	}
+
+	a.mu.Lock()
+	a.st.SpeedKmh = 0
+	a.mu.Unlock()
+	for _, id := range []string{"down", "cool"} { // speed and incline alike
+		if s := status(id); s.Available || s.Reason != "the belt is stopped" {
+			t.Fatalf("stopped belt, %s: %+v", id, s)
+		}
+	}
+	a.mu.Lock()
+	a.dev = nil
+	a.mu.Unlock()
+	if s := status("cool"); s.Available {
+		t.Fatalf("no treadmill: %+v", s)
+	}
+}
+
+func TestStartStopBelt(t *testing.T) {
+	a, dev := newTestApp(t, 3)
+	if err := a.TestAction("timed"); err != nil { // schedules an undo in 1 s
+		t.Fatal(err)
+	}
+	if err := a.StopBelt(); err != nil || dev.stopped != 1 {
+		t.Fatalf("stop: %v, %d", err, dev.stopped)
+	}
+	time.Sleep(1300 * time.Millisecond)
+	if len(dev.incline) != 1 {
+		t.Fatalf("an undo ran after the belt was stopped: %v", dev.incline)
+	}
+	if err := a.PauseBelt(); err != nil || dev.paused != 1 || !a.Snapshot().Paused {
+		t.Fatalf("pause: %v, %d", err, dev.paused)
+	}
+	if err := a.StartBelt(); err != nil || dev.started != 1 || a.Snapshot().Paused {
+		t.Fatalf("start: %v, %d", err, dev.started)
+	}
+	a.dev = nil
+	if a.StartBelt() == nil || a.StopBelt() == nil {
+		t.Fatal("expected not-connected errors")
 	}
 }

@@ -252,8 +252,9 @@ func (c *Client) CreateReward(ctx context.Context, title string, cost int) (stri
 			ID string `json:"id"`
 		} `json:"data"`
 	}
+	// Created hidden: the app reveals it once redeeming it would work.
 	err := c.api(ctx, "POST", "/channels/rewards", map[string]any{
-		"title": title, "cost": max(cost, 1), "is_enabled": true,
+		"title": title, "cost": max(cost, 1), "is_enabled": false,
 		"should_redemptions_skip_request_queue": false,
 	}, &out)
 	if err != nil {
@@ -263,6 +264,14 @@ func (c *Client) CreateReward(ctx context.Context, title string, cost int) (stri
 		return "", errors.New("kick returned no reward")
 	}
 	return out.Data.ID, nil
+}
+
+// UpdateReward changes a reward this app created. A disabled reward is
+// hidden from viewers. Kick has no per-reward cooldown to set.
+func (c *Client) UpdateReward(ctx context.Context, id, title string, cost int, enabled bool) error {
+	return c.api(ctx, "PATCH", "/channels/rewards/"+url.PathEscape(id), map[string]any{
+		"title": title, "cost": max(cost, 1), "is_enabled": enabled,
+	}, nil)
 }
 
 type pending struct {

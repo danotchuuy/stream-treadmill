@@ -18,6 +18,7 @@ import (
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
+	"github.com/danotchuuy/stream-treadmill/internal/update"
 )
 
 // wailsOrigins are the origins the desktop window's pages are served from.
@@ -28,6 +29,8 @@ type Server struct {
 	Port int
 	// Assets is the built frontend (index.html, overlay.html, assets/).
 	Assets fs.FS
+	// Update is the self-updater; nil disables the update endpoints.
+	Update *update.Manager
 }
 
 func (s *Server) hosts() []string {
@@ -41,6 +44,19 @@ func (s *Server) BaseURL() string { return "http://" + s.hosts()[0] }
 // when the port is taken.
 func (s *Server) Listen() (net.Listener, error) {
 	return net.Listen("tcp", s.hosts()[0])
+}
+
+// ListenRetry is Listen for a just-updated app: the previous build may take
+// a few seconds to shut down and release the port.
+func (s *Server) ListenRetry(wait time.Duration) (net.Listener, error) {
+	deadline := time.Now().Add(wait)
+	for {
+		l, err := s.Listen()
+		if err == nil || time.Now().After(deadline) {
+			return l, err
+		}
+		time.Sleep(300 * time.Millisecond)
+	}
 }
 
 func (s *Server) Serve(l net.Listener) error {
@@ -299,6 +315,24 @@ func (s *Server) Handler() http.Handler {
 		}
 		return ok(w)
 	})
+	handle("POST /api/treadmill/start", func(w http.ResponseWriter, r *http.Request) error {
+		if err := app.StartBelt(); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/treadmill/pause", func(w http.ResponseWriter, r *http.Request) error {
+		if err := app.PauseBelt(); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/treadmill/stop", func(w http.ResponseWriter, r *http.Request) error {
+		if err := app.StopBelt(); err != nil {
+			return err
+		}
+		return ok(w)
+	})
 	handle("POST /api/treadmill/incline", func(w http.ResponseWriter, r *http.Request) error {
 		var in deviceReq
 		if err := readJSON(r, &in); err != nil {
@@ -331,6 +365,28 @@ func (s *Server) Handler() http.Handler {
 		writeJSON(w, http.StatusOK, s.publicConfig())
 		return nil
 	})
+
+	if s.Update != nil {
+		status := func(w http.ResponseWriter) error {
+			writeJSON(w, http.StatusOK, s.Update.Status())
+			return nil
+		}
+		handle("GET /api/update", func(w http.ResponseWriter, r *http.Request) error { return status(w) })
+		handle("POST /api/update/check", func(w http.ResponseWriter, r *http.Request) error {
+			_ = s.Update.Check(r.Context()) // a failure is reported in the status
+			return status(w)
+		})
+		handle("POST /api/update/install", func(w http.ResponseWriter, r *http.Request) error {
+			// Installing restarts the app and drops the treadmill link.
+			if st := app.Snapshot(); st.ViewerControl {
+				return errors.New("turn viewer control off before updating")
+			}
+			if err := s.Update.Install(); err != nil {
+				return err
+			}
+			return status(w)
+		})
+	}
 
 	handle("POST /api/twitch/login", func(w http.ResponseWriter, r *http.Request) error {
 		var in struct {

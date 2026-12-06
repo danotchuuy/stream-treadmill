@@ -15,6 +15,7 @@ type Sim struct {
 	speed, target float64
 	incline, incT float64
 	distance      float64
+	resume        float64 // speed to return to after a pause
 	stop          chan struct{}
 	once          sync.Once
 }
@@ -82,6 +83,36 @@ func (s *Sim) SetSpeed(kmh float64) error {
 func (s *Sim) SetIncline(pct float64) error {
 	s.mu.Lock()
 	s.incT = pct
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Sim) Start() error {
+	s.mu.Lock()
+	if s.target < 0.5 {
+		s.target = 1.6 // real treadmills start at their minimum speed
+		if s.resume >= 0.5 {
+			s.target = s.resume // ...or pick up where a pause left off
+		}
+	}
+	s.resume = 0
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Sim) Pause() error {
+	s.mu.Lock()
+	if s.target >= 0.5 {
+		s.resume = s.target
+	}
+	s.target = 0
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Sim) Stop() error {
+	s.mu.Lock()
+	s.target, s.resume = 0, 0
 	s.mu.Unlock()
 	return nil
 }

@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { Config, LiveState } from "../api";
+import { Config, LiveState, UpdateStatus } from "../api";
 import type { Run } from "./main";
 
 export interface TabProps {
@@ -7,6 +7,8 @@ export interface TabProps {
   config: Config;
   setConfig: (c: Config) => void;
   run: Run;
+  update: UpdateStatus | null;
+  setUpdate: (s: UpdateStatus) => void;
 }
 
 export function Card({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {

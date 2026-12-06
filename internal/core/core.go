@@ -50,12 +50,17 @@ type State struct {
 	DistanceM  float64     `json:"distanceM"`
 	HeartRate  int         `json:"heartRate"`
 	// MovingSec is time spent with the belt moving this session.
-	MovingSec     float64       `json:"movingSec"`
-	ViewerControl bool          `json:"viewerControl"`
-	Scan          ScanState     `json:"scan"`
-	Twitch        twitch.Status `json:"twitch"`
-	Kick          kick.Status   `json:"kick"`
-	Log           []LogEntry    `json:"log"`
+	MovingSec     float64 `json:"movingSec"`
+	ViewerControl bool    `json:"viewerControl"`
+	// Paused is true after the operator paused the belt from the app, until
+	// it is started or stopped again or the treadmill disconnects.
+	Paused bool          `json:"paused"`
+	Scan   ScanState     `json:"scan"`
+	Twitch twitch.Status `json:"twitch"`
+	Kick   kick.Status   `json:"kick"`
+	Log    []LogEntry    `json:"log"`
+	// Actions says, per action ID, whether viewers can use it right now.
+	Actions map[string]ActionStatus `json:"actions"`
 	// Copied from config so the overlay needs only this one stream.
 	Units   string         `json:"units"`
 	Overlay config.Overlay `json:"overlay"`
@@ -79,7 +84,8 @@ type App struct {
 	lastSample  time.Time
 	lastDevDist *float64
 
-	engine engine
+	engine  engine
+	rewards rewardSync
 }
 
 func New(store *config.Store, kickRedirect string) *App {
@@ -115,10 +121,12 @@ func New(store *config.Store, kickRedirect string) *App {
 func (a *App) Start() {
 	a.Twitch.Start()
 	a.Kick.Start()
+	go a.rewardLoop()
 }
 
 // Close releases the Bluetooth devices.
 func (a *App) Close() {
+	a.hideRewards()
 	a.DisconnectTreadmill()
 	a.DisconnectHRM()
 }
@@ -165,6 +173,10 @@ func (a *App) Snapshot() State {
 	s.Log = append([]LogEntry{}, a.st.Log...)
 	s.Scan.Devices = append([]treadmill.Found{}, a.st.Scan.Devices...)
 	s.Units, s.Overlay = cfg.Units, cfg.Overlay
+	s.Actions = make(map[string]ActionStatus, len(cfg.Actions))
+	for _, act := range cfg.Actions {
+		s.Actions[act.ID] = a.actionStatusLocked(act, cfg.Limits)
+	}
 	return s
 }
 
@@ -231,6 +243,7 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	}
 	a.st.Treadmill = DeviceState{Status: "disconnected", Error: errMsg}
 	a.st.SpeedKmh, a.st.InclinePct = 0, 0
+	a.st.Paused = false
 	if a.hrm == nil {
 		a.st.HeartRate = 0
 	}
@@ -426,7 +439,7 @@ func (a *App) CreateReward(ctx context.Context, actionID, platform string) error
 	var err error
 	switch platform {
 	case "twitch":
-		id, err = a.Twitch.CreateReward(ctx, act.Name, act.Cost)
+		id, err = a.Twitch.CreateReward(ctx, act.Name, act.Cost, act.CooldownSec)
 	case "kick":
 		id, err = a.Kick.CreateReward(ctx, act.Name, act.Cost)
 	default:

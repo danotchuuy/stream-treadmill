@@ -16,6 +16,7 @@ function Tile({ label, value, unit }: { label: string; value: string; unit?: str
 export function Dashboard({ state, run }: TabProps) {
   const u = state.units;
   const connected = state.treadmill.status === "connected";
+  const moving = state.speedKmh >= 0.5;
   const speedStep = fromUserSpeed(0.1, u);
   const nudgeSpeed = (d: number) => run(() => api("POST", "/api/treadmill/speed", { value: state.speedKmh + d }));
   const nudgeIncline = (d: number) => run(() => api("POST", "/api/treadmill/incline", { value: state.inclinePct + d }));
@@ -39,6 +40,22 @@ export function Dashboard({ state, run }: TabProps) {
         }
       >
         <div className="row">
+          <span className="row-label">Belt</span>
+          <button
+            className="primary"
+            disabled={!connected || moving}
+            onClick={() => run(() => api("POST", "/api/treadmill/start"))}
+          >
+            {state.paused ? "Resume" : "Start"}
+          </button>
+          <button disabled={!connected || !moving} onClick={() => run(() => api("POST", "/api/treadmill/pause"))}>
+            Pause
+          </button>
+          <button className="stop" disabled={!connected} onClick={() => run(() => api("POST", "/api/treadmill/stop"))}>
+            Stop
+          </button>
+        </div>
+        <div className="row">
           <span className="row-label">Speed</span>
           <button disabled={!connected} onClick={() => nudgeSpeed(-speedStep)}>
             − 0.1 {speedUnit(u)}
@@ -54,7 +71,11 @@ export function Dashboard({ state, run }: TabProps) {
             + 0.5 %
           </button>
         </div>
-        <p className="hint">Manual changes stay inside the safety limits from Settings.</p>
+        <p className="hint">
+          Speed and incline changes stay inside the safety limits from Settings. Start begins at the treadmill’s own
+          starting speed. Pause is for breaks: it halts the belt but keeps the treadmill’s session, and viewer rewards
+          are hidden until you resume. Only you can start, pause or stop the belt; viewers never can.
+        </p>
       </Card>
 
       <Card title="Activity">

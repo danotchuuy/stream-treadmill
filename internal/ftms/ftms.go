@@ -190,6 +190,8 @@ const (
 	OpRequestControl byte = 0x00
 	OpSetSpeed       byte = 0x02
 	OpSetInclination byte = 0x03
+	OpStartOrResume  byte = 0x07
+	OpStopOrPause    byte = 0x08
 	OpResponse       byte = 0x80
 )
 
@@ -207,6 +209,15 @@ func SetTargetInclination(pct float64) []byte {
 	v := uint16(int16(math.Round(math.Max(-3276.8, math.Min(pct, 3276.7)) * 10)))
 	return []byte{OpSetInclination, byte(v), byte(v >> 8)}
 }
+
+// StartOrResume starts the belt.
+func StartOrResume() []byte { return []byte{OpStartOrResume} }
+
+// Stop stops the belt and ends the session (parameter 0x01; 0x02 would pause).
+func Stop() []byte { return []byte{OpStopOrPause, 0x01} }
+
+// Pause stops the belt but keeps the session, so StartOrResume continues it.
+func Pause() []byte { return []byte{OpStopOrPause, 0x02} }
 
 // Response is a decoded control point indication.
 type Response struct {

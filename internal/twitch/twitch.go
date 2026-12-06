@@ -235,7 +235,7 @@ func (c *Client) api(ctx context.Context, method, path string, body, out any) er
 
 // CreateReward creates a channel points reward owned by this app, which lets
 // the app refund redemptions that could not be carried out.
-func (c *Client) CreateReward(ctx context.Context, title string, cost int) (string, error) {
+func (c *Client) CreateReward(ctx context.Context, title string, cost, cooldownSec int) (string, error) {
 	t := c.Store.Get().Twitch
 	if t.UserID == "" {
 		return "", errors.New("connect Twitch first")
@@ -245,10 +245,10 @@ func (c *Client) CreateReward(ctx context.Context, title string, cost int) (stri
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	err := c.api(ctx, "POST", "/channel_points/custom_rewards?broadcaster_id="+t.UserID, map[string]any{
-		"title": title, "cost": max(cost, 1), "is_enabled": true,
-		"should_redemptions_skip_request_queue": false,
-	}, &out)
+	// Created hidden: the app reveals it once redeeming it would work.
+	body := rewardBody(title, cost, cooldownSec, false)
+	body["should_redemptions_skip_request_queue"] = false
+	err := c.api(ctx, "POST", "/channel_points/custom_rewards?broadcaster_id="+t.UserID, body, &out)
 	if err != nil {
 		return "", err
 	}
@@ -256,6 +256,28 @@ func (c *Client) CreateReward(ctx context.Context, title string, cost int) (stri
 		return "", errors.New("twitch returned no reward")
 	}
 	return out.Data[0].ID, nil
+}
+
+func rewardBody(title string, cost, cooldownSec int, enabled bool) map[string]any {
+	body := map[string]any{
+		"title": title, "cost": max(cost, 1), "is_enabled": enabled,
+		"is_global_cooldown_enabled": cooldownSec > 0,
+	}
+	if cooldownSec > 0 {
+		body["global_cooldown_seconds"] = cooldownSec
+	}
+	return body
+}
+
+// UpdateReward changes a reward this app created. A disabled reward is
+// hidden from viewers; the cooldown is Twitch's own per-reward cooldown.
+func (c *Client) UpdateReward(ctx context.Context, id, title string, cost, cooldownSec int, enabled bool) error {
+	t := c.Store.Get().Twitch
+	if t.UserID == "" {
+		return errors.New("connect Twitch first")
+	}
+	q := url.Values{"broadcaster_id": {t.UserID}, "id": {id}}
+	return c.api(ctx, "PATCH", "/channel_points/custom_rewards?"+q.Encode(), rewardBody(title, cost, cooldownSec, enabled), nil)
 }
 
 // run identifies the user and keeps an EventSub session alive until ctx ends.
