@@ -55,13 +55,35 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
    for a vertical stack).
 6. Turn **Viewer control** on when you are ready. It is off every time the app starts.
 
+## Stream Deck plugin
+
+`streamdeck/` holds a plugin for Elgato Stream Deck (software 7.1 or newer). Install it by double-clicking
+`com.danotchuuy.stream-treadmill.streamDeckPlugin` from a release. It needs the desktop app running, and app version
+0.1.6 or newer.
+
+| Key | What it does |
+| --- | --- |
+| Start / Resume, Pause, Stop | Belt controls, dimmed when they would do nothing |
+| Speed Up / Down, Incline Up / Down | One step per press (step size is set per key), inside the safety limits |
+| Viewer Control | Toggles viewer redemptions and shows ON or OFF |
+| Show Speed, Incline, Heart Rate, Distance, Moving Time | Live readouts |
+
+A key flashes its alert symbol when the app refuses a press, for example at a safety limit. When the desktop app is
+closed, keys show "app closed".
+
+To build it: `cd streamdeck && npm install && npm run pack` (output in `streamdeck/dist/`). `npm run mock` runs the
+plugin against a stand-in for the Stream Deck software, for development without the hardware.
+
 ## Safety
 
 Someone is standing on the machine, so the app is conservative:
 
 - Every command, from a viewer or from the manual buttons, is clamped to the limits in Settings and to the range
   the treadmill itself reports.
-- Viewers can never start a stopped belt, and there is no viewer action that stops it.
+- Viewers can never start a stopped belt, and there is no viewer action that stops it. Viewer actions only run while
+  the belt is moving.
+- Start is the only thing that sets a halted belt in motion: speed changes are refused while it is paused, stopped
+  or still slowing down.
 - Viewer control is off at start-up; turning it off cancels pending timed undos and leaves the treadmill as it is.
 - A global gap between viewer actions plus a per-action cooldown prevent pile-ups. Refused redemptions are refunded
   where the platform allows it.
@@ -84,6 +106,7 @@ Keep the treadmill's safety key attached. The physical controls always work alon
 | `internal/kick` | OAuth + PKCE sign-in and redemption polling |
 | `internal/server` | Local HTTP API, live state stream (SSE), static pages |
 | `frontend` | Control panel (`index.html`) and overlay (`overlay.html`) |
+| `streamdeck` | Stream Deck plugin (Node, Elgato SDK) |
 
 Notes:
 

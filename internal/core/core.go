@@ -81,6 +81,8 @@ type App struct {
 	hrm    io.Closer
 	hrmGen int
 
+	halted      bool // the operator paused or stopped the belt from the app
+	haltSettled bool // ...and it has come to rest since
 	lastSample  time.Time
 	lastDevDist *float64
 
@@ -206,6 +208,15 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 
 	if s.SpeedKmh != nil {
 		a.st.SpeedKmh = *s.SpeedKmh
+		// A pause or stop ends when the belt, having come to rest, moves
+		// again, including when it was restarted from the treadmill's console.
+		if a.halted {
+			if a.st.SpeedKmh < 0.5 {
+				a.haltSettled = true
+			} else if a.haltSettled {
+				a.halted, a.st.Paused = false, false
+			}
+		}
 	}
 	if s.InclinePct != nil {
 		a.st.InclinePct = *s.InclinePct
@@ -243,7 +254,7 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	}
 	a.st.Treadmill = DeviceState{Status: "disconnected", Error: errMsg}
 	a.st.SpeedKmh, a.st.InclinePct = 0, 0
-	a.st.Paused = false
+	a.st.Paused, a.halted = false, false
 	if a.hrm == nil {
 		a.st.HeartRate = 0
 	}

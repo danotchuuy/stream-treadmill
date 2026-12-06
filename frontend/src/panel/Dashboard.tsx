@@ -18,8 +18,8 @@ export function Dashboard({ state, run }: TabProps) {
   const connected = state.treadmill.status === "connected";
   const moving = state.speedKmh >= 0.5;
   const speedStep = fromUserSpeed(0.1, u);
-  const nudgeSpeed = (d: number) => run(() => api("POST", "/api/treadmill/speed", { value: state.speedKmh + d }));
-  const nudgeIncline = (d: number) => run(() => api("POST", "/api/treadmill/incline", { value: state.inclinePct + d }));
+  const nudgeSpeed = (d: number) => run(() => api("POST", "/api/treadmill/speed", { delta: d }));
+  const nudgeIncline = (d: number) => run(() => api("POST", "/api/treadmill/incline", { delta: d }));
 
   return (
     <>

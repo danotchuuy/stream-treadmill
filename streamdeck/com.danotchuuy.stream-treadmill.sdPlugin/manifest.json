@@ -1,0 +1,244 @@
+{
+  "Name": "Stream Treadmill",
+  "Version": "0.1.0.0",
+  "Author": "DanotChuuy",
+  "Actions": [
+    {
+      "Name": "Start / Resume",
+      "UUID": "com.danotchuuy.stream-treadmill.start",
+      "Icon": "imgs/actions/start/icon",
+      "Tooltip": "Starts the belt, or resumes it after a pause.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/start/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Pause",
+      "UUID": "com.danotchuuy.stream-treadmill.pause",
+      "Icon": "imgs/actions/pause/icon",
+      "Tooltip": "Pauses the belt for a break and hides viewer rewards.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/pause/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Stop",
+      "UUID": "com.danotchuuy.stream-treadmill.stop",
+      "Icon": "imgs/actions/stop/icon",
+      "Tooltip": "Stops the belt and ends the treadmill session.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stop/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Speed Up",
+      "UUID": "com.danotchuuy.stream-treadmill.speed-up",
+      "Icon": "imgs/actions/speed-up/icon",
+      "Tooltip": "Raises the speed by a step, within the app's safety limits.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/speed-up/key",
+          "ShowTitle": false
+        }
+      ],
+      "PropertyInspectorPath": "ui/speed-step.html"
+    },
+    {
+      "Name": "Speed Down",
+      "UUID": "com.danotchuuy.stream-treadmill.speed-down",
+      "Icon": "imgs/actions/speed-down/icon",
+      "Tooltip": "Lowers the speed by a step, within the app's safety limits.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/speed-down/key",
+          "ShowTitle": false
+        }
+      ],
+      "PropertyInspectorPath": "ui/speed-step.html"
+    },
+    {
+      "Name": "Incline Up",
+      "UUID": "com.danotchuuy.stream-treadmill.incline-up",
+      "Icon": "imgs/actions/incline-up/icon",
+      "Tooltip": "Raises the incline by a step, within the app's safety limits.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/incline-up/key",
+          "ShowTitle": false
+        }
+      ],
+      "PropertyInspectorPath": "ui/incline-step.html"
+    },
+    {
+      "Name": "Incline Down",
+      "UUID": "com.danotchuuy.stream-treadmill.incline-down",
+      "Icon": "imgs/actions/incline-down/icon",
+      "Tooltip": "Lowers the incline by a step, within the app's safety limits.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/incline-down/key",
+          "ShowTitle": false
+        }
+      ],
+      "PropertyInspectorPath": "ui/incline-step.html"
+    },
+    {
+      "Name": "Viewer Control",
+      "UUID": "com.danotchuuy.stream-treadmill.viewer-control",
+      "Icon": "imgs/actions/viewer-control/icon",
+      "Tooltip": "Turns viewer redemptions on or off and shows the current setting.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/viewer-control/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Speed",
+      "UUID": "com.danotchuuy.stream-treadmill.stat-speed",
+      "Icon": "imgs/actions/stat-speed/icon",
+      "Tooltip": "Shows the current speed.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stat-speed/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Incline",
+      "UUID": "com.danotchuuy.stream-treadmill.stat-incline",
+      "Icon": "imgs/actions/stat-incline/icon",
+      "Tooltip": "Shows the current incline.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stat-incline/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Heart Rate",
+      "UUID": "com.danotchuuy.stream-treadmill.stat-heart-rate",
+      "Icon": "imgs/actions/stat-heart-rate/icon",
+      "Tooltip": "Shows the current heart rate.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stat-heart-rate/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Distance",
+      "UUID": "com.danotchuuy.stream-treadmill.stat-distance",
+      "Icon": "imgs/actions/stat-distance/icon",
+      "Tooltip": "Shows the distance covered this session.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stat-distance/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Moving Time",
+      "UUID": "com.danotchuuy.stream-treadmill.stat-time",
+      "Icon": "imgs/actions/stat-time/icon",
+      "Tooltip": "Shows the time spent with the belt moving.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stat-time/key",
+          "ShowTitle": false
+        }
+      ]
+    }
+  ],
+  "Category": "Stream Treadmill",
+  "CategoryIcon": "imgs/plugin/category-icon",
+  "CodePath": "bin/plugin.js",
+  "Description": "Control a treadmill connected to the Stream Treadmill desktop app: start, pause and stop the belt, change speed and incline, toggle viewer control, and show live speed, incline, heart rate, distance and time.",
+  "Icon": "imgs/plugin/marketplace",
+  "SDKVersion": 3,
+  "Software": {
+    "MinimumVersion": "7.1"
+  },
+  "OS": [
+    {
+      "Platform": "windows",
+      "MinimumVersion": "10"
+    },
+    {
+      "Platform": "mac",
+      "MinimumVersion": "12"
+    }
+  ],
+  "Nodejs": {
+    "Version": "24",
+    "Debug": "disabled"
+  },
+  "URL": "https://github.com/danotchuuy/stream-treadmill",
+  "UUID": "com.danotchuuy.stream-treadmill"
+}

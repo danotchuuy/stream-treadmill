@@ -164,7 +164,7 @@ func TestActionStatusHidesWhatCannotRun(t *testing.T) {
 	a.st.SpeedKmh = 0
 	a.mu.Unlock()
 	for _, id := range []string{"down", "cool"} { // speed and incline alike
-		if s := status(id); s.Available || s.Reason != "the belt is stopped" {
+		if s := status(id); s.Available || s.Reason != "the belt is stopped; press Start first" {
 			t.Fatalf("stopped belt, %s: %+v", id, s)
 		}
 	}
@@ -197,5 +197,48 @@ func TestStartStopBelt(t *testing.T) {
 	a.dev = nil
 	if a.StartBelt() == nil || a.StopBelt() == nil {
 		t.Fatal("expected not-connected errors")
+	}
+}
+
+func TestNudgesStack(t *testing.T) {
+	a, dev := newTestApp(t, 3)
+	for i := 0; i < 3; i++ { // telemetry stays at 3 throughout
+		if err := a.NudgeSpeed(0.5); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := dev.speed; len(got) != 3 || got[2] != 4.5 {
+		t.Fatalf("want 3.5, 4, 4.5; got %v", got)
+	}
+	if err := a.NudgeIncline(1); err != nil || dev.incline[0] != 1 {
+		t.Fatalf("incline: %v %v", err, dev.incline)
+	}
+}
+
+func TestOnlyStartMovesAHaltedBelt(t *testing.T) {
+	a, dev := newTestApp(t, 0)
+	if a.NudgeSpeed(0.5) == nil || a.SetSpeed(3) == nil || len(dev.speed) != 0 {
+		t.Fatalf("a speed change moved a halted belt: %v", dev.speed)
+	}
+	if err := a.NudgeIncline(1); err != nil { // incline may be set before starting
+		t.Fatal(err)
+	}
+	// A belt still slowing down after Pause reads as moving, but must not be
+	// sped back up until Start is pressed.
+	a.st.SpeedKmh = 3
+	if err := a.PauseBelt(); err != nil {
+		t.Fatal(err)
+	}
+	if a.NudgeSpeed(0.5) == nil || len(dev.speed) != 0 {
+		t.Fatalf("a speed change overrode a pause: %v", dev.speed)
+	}
+	if s := a.Snapshot().Actions["up"]; s.Available {
+		t.Fatal("viewer reward offered while pausing")
+	}
+	if err := a.StartBelt(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.NudgeSpeed(0.5); err != nil {
+		t.Fatal(err)
 	}
 }

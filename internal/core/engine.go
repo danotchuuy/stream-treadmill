@@ -120,10 +120,13 @@ func (a *App) apply(c change, gen int) (applied float64, err error) {
 // effects, so it also decides whether a reward should be offered to viewers.
 func (a *App) planLocked(c change, limits config.Limits, info treadmill.Info) (base, want float64, err error) {
 	now := time.Now()
-	// Viewers only ever act on a moving belt, so nothing changes while the
-	// operator is paused or stopped. The operator's own controls are exempt.
-	if c.needMoving && a.st.SpeedKmh < 0.5 {
-		return 0, 0, errors.New("the belt is stopped")
+	// Viewer actions and all speed changes need a moving belt, so nothing
+	// moves a belt the operator has paused or stopped. Only the operator's
+	// own incline controls are exempt.
+	// "Halted" covers the seconds a belt takes to slow down after Pause or
+	// Stop, when its speed still reads as moving.
+	if c.needMoving && (a.st.SpeedKmh < 0.5 || a.halted) {
+		return 0, 0, errors.New("the belt is stopped; press Start first")
 	}
 	if c.incline {
 		base = a.st.InclinePct
@@ -155,11 +158,12 @@ func (a *App) planLocked(c change, limits config.Limits, info treadmill.Info) (b
 }
 
 // SetSpeed and SetIncline are the operator's manual controls. They are still
-// bounded by the safety limits.
+// bounded by the safety limits. Speed changes need a moving belt: Start is
+// the only thing that sets a halted belt in motion.
 func (a *App) SetSpeed(kmh float64) error {
 	a.engine.cmdMu.Lock()
 	defer a.engine.cmdMu.Unlock()
-	_, err := a.apply(change{value: kmh}, -1)
+	_, err := a.apply(change{value: kmh, needMoving: true}, -1)
 	return err
 }
 
@@ -167,6 +171,23 @@ func (a *App) SetIncline(pct float64) error {
 	a.engine.cmdMu.Lock()
 	defer a.engine.cmdMu.Unlock()
 	_, err := a.apply(change{incline: true, value: pct}, -1)
+	return err
+}
+
+// NudgeSpeed and NudgeIncline change the operator's target by a relative
+// amount. Unlike adding to the displayed value, repeated presses stack even
+// while the belt is still catching up with the previous one.
+func (a *App) NudgeSpeed(deltaKmh float64) error {
+	a.engine.cmdMu.Lock()
+	defer a.engine.cmdMu.Unlock()
+	_, err := a.apply(change{delta: true, value: deltaKmh, needMoving: true}, -1)
+	return err
+}
+
+func (a *App) NudgeIncline(deltaPct float64) error {
+	a.engine.cmdMu.Lock()
+	defer a.engine.cmdMu.Unlock()
+	_, err := a.apply(change{incline: true, delta: true, value: deltaPct}, -1)
 	return err
 }
 
@@ -208,6 +229,7 @@ func (a *App) beltCommand(name string) error {
 	a.update(func(st *State) {
 		if err == nil {
 			st.Paused = name == "Pause treadmill"
+			a.halted, a.haltSettled = name != "Start treadmill", false
 		}
 		a.logLocked(e)
 	})

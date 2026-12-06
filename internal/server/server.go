@@ -263,6 +263,8 @@ func (s *Server) Handler() http.Handler {
 		Address string  `json:"address"`
 		Name    string  `json:"name"`
 		Value   float64 `json:"value"`
+		// Delta, when present, is a relative change and Value is ignored.
+		Delta *float64 `json:"delta"`
 	}
 	handle("POST /api/devices/scan", func(w http.ResponseWriter, r *http.Request) error {
 		var in deviceReq
@@ -310,7 +312,13 @@ func (s *Server) Handler() http.Handler {
 		if err := readJSON(r, &in); err != nil {
 			return err
 		}
-		if err := app.SetSpeed(in.Value); err != nil {
+		var err error
+		if in.Delta != nil {
+			err = app.NudgeSpeed(*in.Delta)
+		} else {
+			err = app.SetSpeed(in.Value)
+		}
+		if err != nil {
 			return err
 		}
 		return ok(w)
@@ -338,7 +346,13 @@ func (s *Server) Handler() http.Handler {
 		if err := readJSON(r, &in); err != nil {
 			return err
 		}
-		if err := app.SetIncline(in.Value); err != nil {
+		var err error
+		if in.Delta != nil {
+			err = app.NudgeIncline(*in.Delta)
+		} else {
+			err = app.SetIncline(in.Value)
+		}
+		if err != nil {
 			return err
 		}
 		return ok(w)
