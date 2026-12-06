@@ -40,8 +40,10 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
 1. **Treadmill:** Devices → Scan → Connect. The treadmill must support Bluetooth FTMS and must not be connected to
    another app or phone. A separate Bluetooth heart rate strap is optional; otherwise the treadmill's own heart rate
    reading is used when it reports one.
-2. **Twitch:** register an application at <https://dev.twitch.tv/console/apps> with client type **Public**, paste its
-   Client ID on the Platforms tab, and enter the code shown. Channel points require Affiliate or Partner.
+2. **Twitch:** register an application at <https://dev.twitch.tv/console/apps> with client type **Public** and
+   OAuth redirect URL `https://localhost`, paste its Client ID on the Platforms tab, and enter the code shown. Twitch
+   requires a redirect URL on every application, but the app signs in with a device code and never uses it. Channel
+   points require Affiliate or Partner.
 3. **Kick:** create an app in Kick's developer settings with redirect URL `http://localhost:47821/api/kick/callback`
    and the user-read and channel-rewards read/write scopes, then paste its Client ID and Secret.
 4. **Actions:** edit the actions, save, and press **Create reward** for each platform. A reward the app created can be

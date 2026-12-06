@@ -61,9 +61,10 @@ export function PlatformsTab({ state, config, run }: TabProps) {
               </button>
             </div>
             <p className="hint">
-              Register an application at dev.twitch.tv/console/apps with client type <strong>Public</strong> and any
-              redirect URL (for example http://localhost), then paste its Client ID here. Channel points need Affiliate
-              or Partner status.
+              Register an application at dev.twitch.tv/console/apps with client type <strong>Public</strong> and
+              redirect URL <code>https://localhost</code>, then paste its Client ID here. Twitch insists on a redirect
+              URL, but this app signs in with a code instead and never uses it. Channel points need Affiliate or
+              Partner status.
             </p>
           </>
         )}
