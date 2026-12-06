@@ -134,25 +134,77 @@ func addressKind(a bluetooth.Address) string {
 	return "public or random-non-resolvable"
 }
 
-func (b *BLE) connect(address string) (bluetooth.Device, error) {
+// connect links to a device seen by an earlier scan. The returned release
+// function must be called once the caller has finished setting the device up.
+//
+// A scan is kept running from before the connection attempt until release:
+// on Windows a connection to a phone or watch came up in a fraction of a
+// second while a scan was active and timed out without one. Scanning first
+// also shows whether the device is still advertising at all.
+func (b *BLE) connect(address string) (bluetooth.Device, func(), error) {
+	none := bluetooth.Device{}
 	a, err := b.adapter()
 	if err != nil {
-		return bluetooth.Device{}, err
+		return none, nil, err
 	}
 	b.mu.Lock()
 	addr, ok := b.seen[address]
 	b.mu.Unlock()
 	if !ok {
 		diag.Printf("ble: connect %s: not in scan results", address)
-		return bluetooth.Device{}, errors.New("device not found; scan again")
+		return none, nil, errors.New("device not found; scan again")
 	}
-	// Never connect while a scan is running: stop it and wait for it to end,
-	// so the radio is not scanning while the connection is being set up.
+
+	// Take over the scanner, ending a scan the user started if need be.
 	if !b.scanMu.TryLock() {
 		diag.Printf("ble: stopping the running scan before connecting: %s", errText(a.StopScan()))
 		b.scanMu.Lock()
 	}
-	b.scanMu.Unlock()
+	seen := make(chan struct{})
+	scanDone := make(chan error, 1)
+	var adverts atomic.Int32
+	go func() {
+		scanDone <- a.Scan(func(_ *bluetooth.Adapter, r bluetooth.ScanResult) {
+			if r.Address.String() != address {
+				return
+			}
+			if n := adverts.Add(1); n == 1 {
+				diag.Printf("ble: connect %s: device is advertising, rssi=%d", address, r.RSSI)
+				close(seen)
+			}
+		})
+	}()
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			// StopScan fails until the scan has really started, so repeat it.
+			for i := 0; i < 50; i++ {
+				_ = a.StopScan()
+				select {
+				case err := <-scanDone:
+					diag.Printf("ble: connect %s: scan stopped (%s), %d advertisements from the device meanwhile",
+						address, errText(err), adverts.Load())
+					b.scanMu.Unlock()
+					return
+				case <-time.After(200 * time.Millisecond):
+				}
+			}
+			diag.Printf("ble: connect %s: scan did not stop", address)
+			b.scanMu.Unlock()
+		})
+	}
+
+	select {
+	case <-seen:
+	case err := <-scanDone:
+		scanDone <- err
+		diag.Printf("ble: connect %s: scan ended early: %s", address, errText(err))
+	case <-time.After(10 * time.Second):
+		diag.Printf("ble: connect %s: no advertisement from the device in 10 s", address)
+		release()
+		return none, nil, errors.New("the device has stopped broadcasting. Wake it, keep its app on screen, " +
+			"then scan and connect again")
+	}
 
 	var dev bluetooth.Device
 	for i, try := range connectAttempts(addr) {
@@ -163,10 +215,11 @@ func (b *BLE) connect(address string) (bluetooth.Device, error) {
 		diag.Printf("ble: connect %s attempt %d (as random=%v, bits say %s): %s after %s",
 			address, i+1, try.IsRandom(), addressKind(try), errText(err), time.Since(start).Round(time.Millisecond))
 		if err == nil {
-			return dev, nil
+			return dev, release, nil
 		}
 	}
-	return dev, fmt.Errorf("could not connect (%w). Keep the device awake and nearby, "+
+	release()
+	return none, nil, fmt.Errorf("could not connect (%w). Keep the device awake and nearby, "+
 		"and make sure no other app, phone or PC is connected to it", err)
 }
 
@@ -319,10 +372,11 @@ type bleTreadmill struct {
 // ConnectTreadmill connects to an FTMS treadmill found by a previous scan and
 // takes control of it.
 func (b *BLE) ConnectTreadmill(address, name string, h Handlers) (Device, error) {
-	dev, err := b.connect(address)
+	dev, release, err := b.connect(address)
 	if err != nil {
 		return nil, err
 	}
+	defer release() // keep scanning until the device is fully set up
 	chars, err := findChars(dev, ftms.ServiceFitnessMachine)
 	if err != nil {
 		_ = dev.Disconnect()
@@ -421,10 +475,11 @@ func (t *bleTreadmill) SetIncline(pct float64) error {
 
 // ConnectHeartRate connects to a standard BLE heart rate monitor.
 func (b *BLE) ConnectHeartRate(address string, onHR func(int), onClosed func(error)) (io.Closer, error) {
-	dev, err := b.connect(address)
+	dev, release, err := b.connect(address)
 	if err != nil {
 		return nil, err
 	}
+	defer release() // keep scanning until the device is fully set up
 	chars, err := findChars(dev, ftms.ServiceHeartRate)
 	if err == nil {
 		c, ok := chars[ftms.CharHeartRateMeasurement]
