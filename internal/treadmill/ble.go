@@ -146,6 +146,14 @@ func (b *BLE) connect(address string) (bluetooth.Device, error) {
 		diag.Printf("ble: connect %s: not in scan results", address)
 		return bluetooth.Device{}, errors.New("device not found; scan again")
 	}
+	// Never connect while a scan is running: stop it and wait for it to end,
+	// so the radio is not scanning while the connection is being set up.
+	if !b.scanMu.TryLock() {
+		diag.Printf("ble: stopping the running scan before connecting: %s", errText(a.StopScan()))
+		b.scanMu.Lock()
+	}
+	b.scanMu.Unlock()
+
 	var dev bluetooth.Device
 	for i, try := range connectAttempts(addr) {
 		start := time.Now()
@@ -187,8 +195,19 @@ func connectAttempts(addr bluetooth.Address) []bluetooth.Address {
 func findChars(dev bluetooth.Device, service uint16) (map[uint16]bluetooth.DeviceCharacteristic, error) {
 	// Discover everything rather than just the wanted service, so the log
 	// shows what the device really offers when the wanted one is missing.
-	svcs, err := dev.DiscoverServices(nil)
-	diag.Printf("ble: discover services: %s, found %d", errText(err), len(svcs))
+	var svcs []bluetooth.DeviceService
+	var err error
+	for attempt := 1; attempt <= 2; attempt++ {
+		start := time.Now()
+		diag.Printf("ble: discover services attempt %d, link %s", attempt, linkText(dev))
+		svcs, err = dev.DiscoverServices(nil)
+		diag.Printf("ble: discover services attempt %d: %s, found %d after %s, link %s",
+			attempt, errText(err), len(svcs), time.Since(start).Round(time.Millisecond), linkText(dev))
+		if err == nil {
+			break
+		}
+		time.Sleep(time.Second)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("could not read the device's services: %w", err)
 	}
@@ -224,6 +243,18 @@ func findChars(dev bluetooth.Device, service uint16) (map[uint16]bluetooth.Devic
 		}
 	}
 	return out, nil
+}
+
+// linkText reports whether the operating system considers the device connected.
+func linkText(dev bluetooth.Device) string {
+	ok, err := dev.Connected()
+	switch {
+	case err != nil:
+		return "unknown (" + err.Error() + ")"
+	case ok:
+		return "up"
+	}
+	return "DOWN"
 }
 
 // rawLogger logs the first few packets of a notification stream in hex, which
