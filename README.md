@@ -63,7 +63,9 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
 
 | Key | What it does |
 | --- | --- |
-| Start / Resume, Pause, Stop | Belt controls, dimmed when they would do nothing |
+| Start / Pause | Shows the belt speed; a press pauses a moving belt or starts (resumes) a halted one |
+| Pause, Stop | Separate belt controls, dimmed when they would do nothing |
+| Speed Dial, Incline Dial | Stream Deck + dials: turn to change, with the value and a bar on the touch strip. Pressing the speed dial starts or pauses the belt |
 | Speed Up / Down, Incline Up / Down | One step per press (step size is set per key), inside the safety limits |
 | Viewer Control | Toggles viewer redemptions and shows ON or OFF |
 | Show Speed, Incline, Heart Rate, Distance, Moving Time | Live readouts |

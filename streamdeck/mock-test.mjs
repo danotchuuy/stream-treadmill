@@ -15,6 +15,7 @@ wss.on("connection", (ws) => {
   ws.on("message", (raw) => {
     const m = JSON.parse(raw);
     let note = m.event;
+    if (m.event === "setFeedback") note += ` ${m.context}: ${JSON.stringify(m.payload)}`;
     if (m.event === "setImage") note += ` ${m.context}: ` + decodeURIComponent(m.payload.image).replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").slice(20, 80);
     seen.push(note);
   });
@@ -24,7 +25,7 @@ const info = {
   plugin: { uuid: U, version: "0.1.0.0" },
   devicePixelRatio: 1,
   colors: {},
-  devices: [{ id: "dev1", name: "Mock", size: { columns: 5, rows: 3 }, type: 0 }],
+  devices: [{ id: "dev1", name: "Mock", size: { columns: 4, rows: 2 }, type: 7 }], // 7 = Stream Deck +
 };
 // Stream Deck runs a plugin from inside its .sdPlugin folder.
 const plugin = spawn("node", ["bin/plugin.js", "-port", "28196", "-pluginUUID", "mock", "-registerEvent", "registerPlugin", "-info", JSON.stringify(info)], { stdio: "inherit", cwd: `${U}.sdPlugin` });
@@ -38,8 +39,14 @@ try {
   appear("stat-speed", "k-speed", 0);
   appear("pause", "k-pause", 1);
   appear("speed-up", "k-up", 2);
+  appear("start", "k-belt", 3);
+  sock.send(JSON.stringify({ action: `${U}.speed-dial`, event: "willAppear", context: "d-speed", device: "dev1",
+    payload: { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Encoder", isInMultiAction: false } }));
+  await sleep(500);
+  sock.send(JSON.stringify({ action: `${U}.speed-dial`, event: "dialRotate", context: "d-speed", device: "dev1",
+    payload: { settings: {}, coordinates: { column: 0, row: 0 }, controller: "Encoder", ticks: 3, pressed: false } }));
   await sleep(1500);
-  for (const [id, context] of [["speed-up", "k-up"], ["pause", "k-pause"], ["speed-up", "k-up"]]) {
+  for (const [id, context] of [["speed-up", "k-up"], ["start", "k-belt"], ["speed-up", "k-up"]]) {
     sock.send(JSON.stringify({ action: `${U}.${id}`, event: "keyDown", context, device: "dev1",
       payload: { settings: {}, coordinates: { column: 1, row: 0 }, isInMultiAction: false, state: 0 } }));
     await sleep(400);

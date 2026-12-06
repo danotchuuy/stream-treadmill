@@ -15,11 +15,21 @@ export interface AppState {
   units: "imperial" | "metric";
 }
 
+/** The app's safety limits, used to scale the dial indicator bars. */
+export interface Limits {
+  minSpeedKmh: number;
+  maxSpeedKmh: number;
+  minInclinePct: number;
+  maxInclinePct: number;
+}
+
 type Listener = () => void;
 
 class AppClient {
   /** Latest state, or null while the desktop app is not reachable. */
   state: AppState | null = null;
+  /** Null until first loaded; refreshed whenever the app reconnects. */
+  limits: Limits | null = null;
   private listeners: Listener[] = [];
 
   onChange(fn: Listener): void {
@@ -33,10 +43,12 @@ class AppClient {
 
   /** Follows the app's server-sent event stream forever, reconnecting as needed. */
   async run(): Promise<void> {
+    setInterval(() => void (this.state && this.loadLimits()), 60_000);
     for (;;) {
       try {
         const res = await fetch(BASE_URL + "/api/events", { headers: { Accept: "text/event-stream" } });
         if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+        void this.loadLimits();
         const decoder = new TextDecoder();
         let buffer = "";
         for await (const chunk of res.body) {
@@ -56,6 +68,15 @@ class AppClient {
     }
   }
 
+  private async loadLimits(): Promise<void> {
+    try {
+      const res = await fetch(BASE_URL + "/api/config", { signal: AbortSignal.timeout(8000) });
+      if (res.ok) this.limits = ((await res.json()) as { limits: Limits }).limits;
+    } catch {
+      // Keep the previous limits; the bars are only a visual aid.
+    }
+  }
+
   /** Sends a command; rejects with the app's own error message on failure. */
   async post(path: string, body: unknown = {}): Promise<void> {
     const res = await fetch(BASE_URL + path, {
@@ -72,6 +93,12 @@ class AppClient {
 }
 
 export const app = new AppClient();
+
+/** Pauses a moving belt; starts or resumes a halted one. */
+export function toggleBelt(s: AppState): Promise<void> {
+  const running = s.speedKmh >= 0.5 && !s.paused;
+  return app.post(running ? "/api/treadmill/pause" : "/api/treadmill/start");
+}
 
 // ---- units ----
 

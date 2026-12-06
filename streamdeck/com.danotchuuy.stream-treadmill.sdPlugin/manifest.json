@@ -1,13 +1,13 @@
 {
   "Name": "Stream Treadmill",
-  "Version": "0.1.0.0",
+  "Version": "0.2.0.0",
   "Author": "DanotChuuy",
   "Actions": [
     {
-      "Name": "Start / Resume",
+      "Name": "Start / Pause",
       "UUID": "com.danotchuuy.stream-treadmill.start",
       "Icon": "imgs/actions/start/icon",
-      "Tooltip": "Starts the belt, or resumes it after a pause.",
+      "Tooltip": "Shows the belt speed. Press to pause a moving belt, or to start or resume a halted one.",
       "Controllers": [
         "Keypad"
       ],
@@ -212,6 +212,50 @@
         {
           "Image": "imgs/actions/stat-time/key",
           "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Speed Dial",
+      "UUID": "com.danotchuuy.stream-treadmill.speed-dial",
+      "Icon": "imgs/actions/speed-dial/icon",
+      "Tooltip": "Turn to change the speed, press to start or pause the belt. For Stream Deck + dials.",
+      "Controllers": [
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Change speed",
+          "Push": "Start / pause",
+          "Touch": "Start / pause"
+        }
+      },
+      "PropertyInspectorPath": "ui/speed-step.html",
+      "States": [
+        {
+          "Image": "imgs/actions/speed-dial/key"
+        }
+      ]
+    },
+    {
+      "Name": "Incline Dial",
+      "UUID": "com.danotchuuy.stream-treadmill.incline-dial",
+      "Icon": "imgs/actions/incline-dial/icon",
+      "Tooltip": "Turn to change the incline. For Stream Deck + dials.",
+      "Controllers": [
+        "Encoder"
+      ],
+      "Encoder": {
+        "layout": "$B1",
+        "TriggerDescription": {
+          "Rotate": "Change incline"
+        }
+      },
+      "PropertyInspectorPath": "ui/incline-step.html",
+      "States": [
+        {
+          "Image": "imgs/actions/incline-dial/key"
         }
       ]
     }
