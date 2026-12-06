@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { api, DeviceState } from "../api";
 import { Card, StatusDot, TabProps } from "./shared";
 
@@ -6,7 +7,11 @@ function DeviceCard(props: TabProps & { kind: "treadmill" | "hrm"; title: string
   const scan = state.scan;
   const mine = scan.kind === kind;
   // Devices advertising the right service first, then strongest signal.
-  const found = mine ? [...scan.devices].sort((a, b) => Number(b.match) - Number(a.match) || b.rssi - a.rssi) : [];
+  const all = mine ? [...scan.devices].sort((a, b) => Number(b.match) - Number(a.match) || b.rssi - a.rssi) : [];
+  // Devices with no name and no matching service are hidden until asked for.
+  const [showAll, setShowAll] = useState(false);
+  const hidden = all.filter((d) => !d.name && !d.match).length;
+  const found = showAll ? all : all.filter((d) => d.name || d.match);
 
   return (
     <Card title={props.title}>
@@ -60,7 +65,24 @@ function DeviceCard(props: TabProps & { kind: "treadmill" | "hrm"; title: string
               ))}
             </ul>
           )}
-          {!scan.running && !scan.error && found.length === 0 && <p className="hint">Nothing found. {props.help}</p>}
+          {hidden > 0 && (
+            <label className="check">
+              <input type="checkbox" checked={showAll} onChange={(e) => setShowAll(e.target.checked)} />
+              Show {hidden} unnamed device{hidden === 1 ? "" : "s"}
+            </label>
+          )}
+          {!scan.running && !scan.error && all.length === 0 && (
+            <p className="hint">
+              No Bluetooth devices were seen at all. Check that Bluetooth is turned on in Windows and that this PC has a
+              Bluetooth LE adapter.
+            </p>
+          )}
+          {!scan.running && !scan.error && all.length > 0 && !all.some((d) => d.match) && (
+            <p className="hint">
+              Saw {all.length} Bluetooth device{all.length === 1 ? "" : "s"}, but none is advertising as a compatible
+              device. {props.help}
+            </p>
+          )}
         </>
       )}
     </Card>
@@ -82,7 +104,7 @@ export function DevicesTab(props: TabProps) {
         kind="hrm"
         title="Heart rate monitor (optional)"
         device={props.state.hrm}
-        help="Put the strap or watch into broadcast mode and make sure no other app is connected to it."
+        help="Put the strap or watch into broadcast mode and make sure no other app is connected to it. Phone apps that relay a watch must be open on screen while you scan and connect."
       />
       <p className="hint">
         Without a separate monitor, heart rate comes from the treadmill when it reports one (hand grips or a paired strap).

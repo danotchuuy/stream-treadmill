@@ -70,10 +70,13 @@ func (b *BLE) Scan(service uint16, d time.Duration, onFound func(Found)) error {
 			RSSI:    int(r.RSSI),
 			Match:   r.HasServiceUUID(want),
 		}
-		if f.Name == "" && !f.Match {
+		// Unnamed, non-matching devices are reported too: phones often
+		// advertise without a name or service list, and the UI needs to
+		// tell "nothing in range" apart from "nothing recognisable".
+		prev, ok := reported[f.Address]
+		if !ok && len(reported) >= 300 {
 			return
 		}
-		prev, ok := reported[f.Address]
 		if ok {
 			// Advertisement and scan response arrive separately; keep the
 			// best of both.
@@ -104,8 +107,17 @@ func (b *BLE) connect(address string) (bluetooth.Device, error) {
 	if !ok {
 		return bluetooth.Device{}, errors.New("device not found; scan again")
 	}
-	return a.Connect(addr, bluetooth.ConnectionParams{})
+	// The library's default of 10 s is too short for phones, which advertise
+	// slowly (seconds apart) whenever the broadcasting app is not on screen.
+	dev, err := a.Connect(addr, bluetooth.ConnectionParams{ConnectionTimeout: bluetooth.NewDuration(connectTimeout)})
+	if err != nil {
+		return dev, fmt.Errorf("could not connect (%w, waited up to %d s). Keep the device awake and nearby, "+
+			"and make sure no other app, phone or PC is connected to it", err, int(connectTimeout.Seconds()))
+	}
+	return dev, nil
 }
+
+const connectTimeout = 30 * time.Second
 
 func findChars(dev bluetooth.Device, service uint16) (map[uint16]bluetooth.DeviceCharacteristic, error) {
 	svcs, err := dev.DiscoverServices([]bluetooth.UUID{bluetooth.New16BitUUID(service)})
