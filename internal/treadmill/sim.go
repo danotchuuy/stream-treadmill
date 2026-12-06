@@ -1,0 +1,92 @@
+package treadmill
+
+import (
+	"math"
+	"sync"
+	"time"
+
+	"github.com/danotchuuy/stream-treadmill/internal/ftms"
+)
+
+// Sim is a simulated treadmill that ramps towards its targets the way a real
+// belt does, so the whole app can be exercised without hardware.
+type Sim struct {
+	mu            sync.Mutex
+	speed, target float64
+	incline, incT float64
+	distance      float64
+	stop          chan struct{}
+	once          sync.Once
+}
+
+// NewSim starts a simulated treadmill walking at 4 km/h.
+func NewSim(h Handlers) *Sim {
+	s := &Sim{speed: 4, target: 4, stop: make(chan struct{})}
+	go s.run(h)
+	return s
+}
+
+func approach(cur, target, step float64) float64 {
+	if math.Abs(target-cur) <= step {
+		return target
+	}
+	if target > cur {
+		return cur + step
+	}
+	return cur - step
+}
+
+func (s *Sim) run(h Handlers) {
+	const tick = 500 * time.Millisecond
+	t := time.NewTicker(tick)
+	defer t.Stop()
+	hr := 95.0
+	for {
+		select {
+		case <-s.stop:
+			return
+		case <-t.C:
+		}
+		s.mu.Lock()
+		s.speed = approach(s.speed, s.target, 0.25)
+		s.incline = approach(s.incline, s.incT, 0.5)
+		s.distance += s.speed / 3.6 * tick.Seconds()
+		speed, incline, dist := s.speed, s.incline, s.distance
+		s.mu.Unlock()
+
+		wantHR := 70 + speed*9 + incline*3
+		hr += (wantHR - hr) * 0.03
+		bpm := int(math.Round(hr))
+		if h.OnSample != nil {
+			h.OnSample(Sample{SpeedKmh: &speed, InclinePct: &incline, DistanceM: &dist, HeartRate: &bpm})
+		}
+	}
+}
+
+func (s *Sim) Info() Info {
+	return Info{
+		Name:      "Simulated treadmill",
+		Simulated: true,
+		Speed:     ftms.Range{Min: 1, Max: 16, Step: 0.1},
+		Incline:   ftms.Range{Min: 0, Max: 12, Step: 0.5},
+	}
+}
+
+func (s *Sim) SetSpeed(kmh float64) error {
+	s.mu.Lock()
+	s.target = kmh
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Sim) SetIncline(pct float64) error {
+	s.mu.Lock()
+	s.incT = pct
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Sim) Close() error {
+	s.once.Do(func() { close(s.stop) })
+	return nil
+}

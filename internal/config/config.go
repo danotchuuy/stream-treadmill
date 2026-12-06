@@ -1,0 +1,163 @@
+// Package config loads and saves the app's settings as a JSON file in the
+// user's config directory (%APPDATA%\StreamTreadmill on Windows).
+package config
+
+import (
+	"encoding/json"
+	"errors"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// Action types.
+const (
+	SpeedDelta   = "speed_delta"
+	SpeedSet     = "speed_set"
+	InclineDelta = "incline_delta"
+	InclineSet   = "incline_set"
+)
+
+// Action is something a viewer can redeem. Speeds are km/h, inclines percent.
+type Action struct {
+	ID      string  `json:"id"`
+	Name    string  `json:"name"` // also the reward title on Twitch/Kick
+	Enabled bool    `json:"enabled"`
+	Type    string  `json:"type"`
+	Value   float64 `json:"value"`
+	// DurationSec > 0 undoes the change after that many seconds.
+	DurationSec int `json:"durationSec"`
+	CooldownSec int `json:"cooldownSec"`
+	Cost        int `json:"cost"`
+	// Reward IDs are set when the app created the reward on the platform.
+	TwitchRewardID string `json:"twitchRewardId"`
+	KickRewardID   string `json:"kickRewardId"`
+}
+
+// Limits bound everything the app will ever ask the treadmill to do.
+type Limits struct {
+	MinSpeedKmh   float64 `json:"minSpeedKmh"`
+	MaxSpeedKmh   float64 `json:"maxSpeedKmh"`
+	MinInclinePct float64 `json:"minInclinePct"`
+	MaxInclinePct float64 `json:"maxInclinePct"`
+	// CooldownSec is the minimum gap between any two viewer actions.
+	CooldownSec int `json:"cooldownSec"`
+}
+
+type Overlay struct {
+	ShowSpeed     bool `json:"showSpeed"`
+	ShowDistance  bool `json:"showDistance"`
+	ShowIncline   bool `json:"showIncline"`
+	ShowHeartRate bool `json:"showHeartRate"`
+}
+
+type Twitch struct {
+	ClientID     string `json:"clientId"`
+	AccessToken  string `json:"accessToken"`
+	RefreshToken string `json:"refreshToken"`
+	UserID       string `json:"userId"`
+	Login        string `json:"login"`
+}
+
+type Kick struct {
+	ClientID     string    `json:"clientId"`
+	ClientSecret string    `json:"clientSecret"`
+	AccessToken  string    `json:"accessToken"`
+	RefreshToken string    `json:"refreshToken"`
+	Expiry       time.Time `json:"expiry"`
+	Username     string    `json:"username"`
+}
+
+type Config struct {
+	Port    int      `json:"port"`
+	Units   string   `json:"units"` // "imperial" or "metric"
+	Limits  Limits   `json:"limits"`
+	Overlay Overlay  `json:"overlay"`
+	Actions []Action `json:"actions"`
+	Twitch  Twitch   `json:"twitch"`
+	Kick    Kick     `json:"kick"`
+}
+
+const DefaultPort = 47821
+
+// Defaults are round numbers in miles per hour, the default display unit.
+const kmPerMile = 1.609344
+
+func Default() Config {
+	return Config{
+		Port:    DefaultPort,
+		Units:   "imperial",
+		Limits:  Limits{MinSpeedKmh: 1 * kmPerMile, MaxSpeedKmh: 4 * kmPerMile, MinInclinePct: 0, MaxInclinePct: 6, CooldownSec: 10},
+		Overlay: Overlay{ShowSpeed: true, ShowDistance: true, ShowIncline: true, ShowHeartRate: true},
+		Actions: []Action{
+			{ID: "speed-up", Name: "Treadmill: speed up", Enabled: true, Type: SpeedDelta, Value: 0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 500},
+			{ID: "slow-down", Name: "Treadmill: slow down", Enabled: true, Type: SpeedDelta, Value: -0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 300},
+			{ID: "incline-up", Name: "Treadmill: raise incline", Enabled: true, Type: InclineDelta, Value: 2, DurationSec: 120, CooldownSec: 30, Cost: 500},
+			{ID: "incline-down", Name: "Treadmill: lower incline", Enabled: true, Type: InclineDelta, Value: -2, DurationSec: 0, CooldownSec: 30, Cost: 300},
+		},
+	}
+}
+
+// Store is a concurrency-safe, file-backed Config.
+type Store struct {
+	mu   sync.Mutex
+	path string
+	cfg  Config
+}
+
+// Open loads the config from dir, or from the user config directory when dir
+// is empty. A missing file yields the defaults.
+func Open(dir string) (*Store, error) {
+	if dir == "" {
+		base, err := os.UserConfigDir()
+		if err != nil {
+			return nil, err
+		}
+		dir = filepath.Join(base, "StreamTreadmill")
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	s := &Store{path: filepath.Join(dir, "config.json"), cfg: Default()}
+	b, err := os.ReadFile(s.path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := json.Unmarshal(b, &s.cfg); err != nil {
+		return nil, err
+	}
+	if s.cfg.Port == 0 {
+		s.cfg.Port = DefaultPort
+	}
+	return s, nil
+}
+
+// Get returns a copy of the current config.
+func (s *Store) Get() Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c := s.cfg
+	c.Actions = append([]Action(nil), s.cfg.Actions...)
+	return c
+}
+
+// Update applies fn to the config and writes it to disk.
+func (s *Store) Update(fn func(*Config)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	fn(&s.cfg)
+	b, err := json.MarshalIndent(s.cfg, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}

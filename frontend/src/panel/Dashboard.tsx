@@ -1,0 +1,81 @@
+import { api, distanceUnit, formatDuration, fromUserSpeed, speedUnit, toUserDistance, toUserSpeed } from "../api";
+import { Card, TabProps } from "./shared";
+
+function Tile({ label, value, unit }: { label: string; value: string; unit?: string }) {
+  return (
+    <div className="tile">
+      <div className="tile-label">{label}</div>
+      <div className="tile-value">
+        {value}
+        {unit && <span className="tile-unit">{unit}</span>}
+      </div>
+    </div>
+  );
+}
+
+export function Dashboard({ state, run }: TabProps) {
+  const u = state.units;
+  const connected = state.treadmill.status === "connected";
+  const speedStep = fromUserSpeed(0.1, u);
+  const nudgeSpeed = (d: number) => run(() => api("POST", "/api/treadmill/speed", { value: state.speedKmh + d }));
+  const nudgeIncline = (d: number) => run(() => api("POST", "/api/treadmill/incline", { value: state.inclinePct + d }));
+
+  return (
+    <>
+      <div className="tiles">
+        <Tile label="Speed" value={toUserSpeed(state.speedKmh, u).toFixed(1)} unit={speedUnit(u)} />
+        <Tile label="Incline" value={state.inclinePct.toFixed(1)} unit="%" />
+        <Tile label="Distance" value={toUserDistance(state.distanceM, u).toFixed(2)} unit={distanceUnit(u)} />
+        <Tile label="Heart rate" value={state.heartRate > 0 ? String(state.heartRate) : "–"} unit="bpm" />
+        <Tile label="Moving time" value={formatDuration(state.movingSec)} />
+      </div>
+
+      {!connected && <p className="hint">No treadmill connected. Connect one on the Devices tab.</p>}
+
+      <Card
+        title="Manual control"
+        aside={
+          <button onClick={() => run(() => api("POST", "/api/session/reset"))}>Reset distance and time</button>
+        }
+      >
+        <div className="row">
+          <span className="row-label">Speed</span>
+          <button disabled={!connected} onClick={() => nudgeSpeed(-speedStep)}>
+            − 0.1 {speedUnit(u)}
+          </button>
+          <button disabled={!connected} onClick={() => nudgeSpeed(speedStep)}>
+            + 0.1 {speedUnit(u)}
+          </button>
+          <span className="row-label">Incline</span>
+          <button disabled={!connected} onClick={() => nudgeIncline(-0.5)}>
+            − 0.5 %
+          </button>
+          <button disabled={!connected} onClick={() => nudgeIncline(0.5)}>
+            + 0.5 %
+          </button>
+        </div>
+        <p className="hint">Manual changes stay inside the safety limits from Settings.</p>
+      </Card>
+
+      <Card title="Activity">
+        {state.log.length === 0 ? (
+          <p className="hint">Redemptions and tests will appear here.</p>
+        ) : (
+          <table className="log">
+            <tbody>
+              {state.log.map((e, i) => (
+                <tr key={e.time + i}>
+                  <td className="muted">{new Date(e.time).toLocaleTimeString()}</td>
+                  <td>{e.platform}</td>
+                  <td>{e.user}</td>
+                  <td>{e.action}</td>
+                  <td className={e.ok ? "good-text" : "bad-text"}>{e.message}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </Card>
+    </>
+  );
+}

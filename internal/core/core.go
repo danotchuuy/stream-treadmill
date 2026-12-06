@@ -1,0 +1,431 @@
+// Package core holds the app's live state and wires devices, streaming
+// platforms and the action engine together.
+package core
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"sync"
+	"time"
+
+	"github.com/danotchuuy/stream-treadmill/internal/config"
+	"github.com/danotchuuy/stream-treadmill/internal/ftms"
+	"github.com/danotchuuy/stream-treadmill/internal/kick"
+	"github.com/danotchuuy/stream-treadmill/internal/treadmill"
+	"github.com/danotchuuy/stream-treadmill/internal/twitch"
+)
+
+type DeviceState struct {
+	Status    string `json:"status"` // disconnected, connecting, connected
+	Name      string `json:"name"`
+	Simulated bool   `json:"simulated"`
+	Error     string `json:"error"`
+}
+
+type ScanState struct {
+	Kind    string            `json:"kind"` // treadmill or hrm
+	Running bool              `json:"running"`
+	Error   string            `json:"error"`
+	Devices []treadmill.Found `json:"devices"`
+}
+
+type LogEntry struct {
+	Time     time.Time `json:"time"`
+	Platform string    `json:"platform"`
+	User     string    `json:"user"`
+	Action   string    `json:"action"`
+	OK       bool      `json:"ok"`
+	Message  string    `json:"message"`
+}
+
+// State is the snapshot streamed to the control panel and the overlay.
+type State struct {
+	Treadmill  DeviceState `json:"treadmill"`
+	HRM        DeviceState `json:"hrm"`
+	SpeedKmh   float64     `json:"speedKmh"`
+	InclinePct float64     `json:"inclinePct"`
+	DistanceM  float64     `json:"distanceM"`
+	HeartRate  int         `json:"heartRate"`
+	// MovingSec is time spent with the belt moving this session.
+	MovingSec     float64       `json:"movingSec"`
+	ViewerControl bool          `json:"viewerControl"`
+	Scan          ScanState     `json:"scan"`
+	Twitch        twitch.Status `json:"twitch"`
+	Kick          kick.Status   `json:"kick"`
+	Log           []LogEntry    `json:"log"`
+	// Copied from config so the overlay needs only this one stream.
+	Units   string         `json:"units"`
+	Overlay config.Overlay `json:"overlay"`
+}
+
+type App struct {
+	Store  *config.Store
+	Twitch *twitch.Client
+	Kick   *kick.Client
+	ble    *treadmill.BLE
+
+	mu   sync.Mutex
+	st   State
+	subs map[chan struct{}]struct{}
+
+	dev    treadmill.Device
+	devGen int // bumped on every connect/disconnect so stale callbacks are ignored
+	hrm    io.Closer
+	hrmGen int
+
+	lastSample  time.Time
+	lastDevDist *float64
+
+	engine engine
+}
+
+func New(store *config.Store, kickRedirect string) *App {
+	a := &App{Store: store, ble: treadmill.NewBLE(), subs: map[chan struct{}]struct{}{}}
+	a.st.Treadmill.Status, a.st.HRM.Status = "disconnected", "disconnected"
+	a.st.Twitch.State, a.st.Kick.State = "disconnected", "disconnected"
+	a.engine.init()
+	a.Twitch = &twitch.Client{
+		Store: store,
+		Handle: func(id, title, user string) (bool, bool, string) {
+			return a.Redeem("twitch", id, title, user)
+		},
+		OnStatus: func(s twitch.Status) { a.update(func(st *State) { st.Twitch = s }) },
+	}
+	a.Kick = &kick.Client{
+		Store: store, RedirectURI: kickRedirect,
+		Handle: func(id, title, user string) (bool, bool, string) {
+			return a.Redeem("kick", id, title, user)
+		},
+		OnStatus: func(s kick.Status) { a.update(func(st *State) { st.Kick = s }) },
+	}
+	return a
+}
+
+// Start reconnects to the streaming platforms using saved sign-ins.
+func (a *App) Start() {
+	a.Twitch.Start()
+	a.Kick.Start()
+}
+
+// Close releases the Bluetooth devices.
+func (a *App) Close() {
+	a.DisconnectTreadmill()
+	a.DisconnectHRM()
+}
+
+// ---- state plumbing ----
+
+func (a *App) notifyLocked() {
+	for ch := range a.subs {
+		select {
+		case ch <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (a *App) update(fn func(*State)) {
+	a.mu.Lock()
+	fn(&a.st)
+	a.notifyLocked()
+	a.mu.Unlock()
+}
+
+// Notify tells subscribers that config-derived state changed.
+func (a *App) Notify() { a.update(func(*State) {}) }
+
+// Subscribe returns a channel that receives a tick whenever state changes.
+func (a *App) Subscribe() (<-chan struct{}, func()) {
+	ch := make(chan struct{}, 1)
+	a.mu.Lock()
+	a.subs[ch] = struct{}{}
+	a.mu.Unlock()
+	return ch, func() {
+		a.mu.Lock()
+		delete(a.subs, ch)
+		a.mu.Unlock()
+	}
+}
+
+func (a *App) Snapshot() State {
+	cfg := a.Store.Get()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.st
+	s.Log = append([]LogEntry{}, a.st.Log...)
+	s.Scan.Devices = append([]treadmill.Found{}, a.st.Scan.Devices...)
+	s.Units, s.Overlay = cfg.Units, cfg.Overlay
+	return s
+}
+
+func (a *App) logLocked(e LogEntry) {
+	e.Time = time.Now()
+	a.st.Log = append([]LogEntry{e}, a.st.Log...)
+	if len(a.st.Log) > 50 {
+		a.st.Log = a.st.Log[:50]
+	}
+}
+
+// ---- devices ----
+
+func (a *App) onSample(gen int, s treadmill.Sample) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if gen != a.devGen {
+		return
+	}
+	now := time.Now()
+	dt := now.Sub(a.lastSample).Seconds()
+	if a.lastSample.IsZero() || dt > 5 {
+		dt = 0 // do not count gaps in telemetry as walking
+	}
+	a.lastSample = now
+
+	if s.SpeedKmh != nil {
+		a.st.SpeedKmh = *s.SpeedKmh
+	}
+	if s.InclinePct != nil {
+		a.st.InclinePct = *s.InclinePct
+		a.engine.inclineSeen = true
+	}
+	if a.st.SpeedKmh > 0.1 {
+		a.st.MovingSec += dt
+	}
+	if s.DistanceM != nil {
+		// Add the machine's own distance deltas; a drop means it was reset.
+		if a.lastDevDist != nil && *s.DistanceM >= *a.lastDevDist {
+			a.st.DistanceM += *s.DistanceM - *a.lastDevDist
+		}
+		d := *s.DistanceM
+		a.lastDevDist = &d
+	} else {
+		a.st.DistanceM += a.st.SpeedKmh / 3.6 * dt
+	}
+	// A dedicated heart rate monitor wins over the treadmill's hand grips.
+	if s.HeartRate != nil && a.hrm == nil {
+		a.st.HeartRate = *s.HeartRate
+	}
+	a.notifyLocked()
+}
+
+// dropTreadmillLocked forgets the current treadmill and returns it for closing.
+func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
+	dev := a.dev
+	a.dev = nil
+	a.devGen++
+	a.lastSample, a.lastDevDist = time.Time{}, nil
+	a.engine.reset()
+	a.st.Treadmill = DeviceState{Status: "disconnected", Error: errMsg}
+	a.st.SpeedKmh, a.st.InclinePct = 0, 0
+	if a.hrm == nil {
+		a.st.HeartRate = 0
+	}
+	a.notifyLocked()
+	return dev
+}
+
+func (a *App) DisconnectTreadmill() {
+	a.mu.Lock()
+	dev := a.dropTreadmillLocked("")
+	a.mu.Unlock()
+	if dev != nil {
+		_ = dev.Close()
+	}
+}
+
+// ConnectTreadmill connects in the background; progress shows up in State.
+// An empty address connects the simulator.
+func (a *App) ConnectTreadmill(address, name string) {
+	a.DisconnectTreadmill()
+	a.mu.Lock()
+	a.devGen++
+	gen := a.devGen
+	a.st.Treadmill = DeviceState{Status: "connecting", Name: name, Simulated: address == ""}
+	a.notifyLocked()
+	a.mu.Unlock()
+
+	go func() {
+		h := treadmill.Handlers{
+			OnSample: func(s treadmill.Sample) { a.onSample(gen, s) },
+			OnClosed: func(err error) {
+				a.mu.Lock()
+				if gen == a.devGen {
+					a.dropTreadmillLocked(err.Error())
+				}
+				a.mu.Unlock()
+			},
+		}
+		var dev treadmill.Device
+		var err error
+		if address == "" {
+			dev = treadmill.NewSim(h)
+		} else {
+			dev, err = a.ble.ConnectTreadmill(address, name, h)
+		}
+		a.mu.Lock()
+		if gen != a.devGen { // user moved on while we were connecting
+			a.mu.Unlock()
+			if dev != nil {
+				_ = dev.Close()
+			}
+			return
+		}
+		if err != nil {
+			a.st.Treadmill = DeviceState{Status: "disconnected", Error: err.Error()}
+		} else {
+			a.dev = dev
+			info := dev.Info()
+			a.st.Treadmill = DeviceState{Status: "connected", Name: info.Name, Simulated: info.Simulated}
+		}
+		a.notifyLocked()
+		a.mu.Unlock()
+	}()
+}
+
+func (a *App) DisconnectHRM() {
+	a.mu.Lock()
+	h := a.hrm
+	a.hrm = nil
+	a.hrmGen++
+	a.st.HRM = DeviceState{Status: "disconnected"}
+	a.st.HeartRate = 0
+	a.notifyLocked()
+	a.mu.Unlock()
+	if h != nil {
+		_ = h.Close()
+	}
+}
+
+func (a *App) ConnectHRM(address, name string) {
+	a.DisconnectHRM()
+	a.mu.Lock()
+	a.hrmGen++
+	gen := a.hrmGen
+	a.st.HRM = DeviceState{Status: "connecting", Name: name}
+	a.notifyLocked()
+	a.mu.Unlock()
+
+	go func() {
+		h, err := a.ble.ConnectHeartRate(address,
+			func(bpm int) {
+				a.mu.Lock()
+				if gen == a.hrmGen {
+					a.st.HeartRate = bpm
+					a.notifyLocked()
+				}
+				a.mu.Unlock()
+			},
+			func(err error) {
+				a.mu.Lock()
+				if gen == a.hrmGen {
+					a.hrm = nil
+					a.hrmGen++
+					a.st.HRM = DeviceState{Status: "disconnected", Error: err.Error()}
+					a.st.HeartRate = 0
+					a.notifyLocked()
+				}
+				a.mu.Unlock()
+			})
+		a.mu.Lock()
+		if gen != a.hrmGen {
+			a.mu.Unlock()
+			if h != nil {
+				_ = h.Close()
+			}
+			return
+		}
+		if err != nil {
+			a.st.HRM = DeviceState{Status: "disconnected", Error: err.Error()}
+		} else {
+			a.hrm = h
+			a.st.HRM = DeviceState{Status: "connected", Name: name}
+		}
+		a.notifyLocked()
+		a.mu.Unlock()
+	}()
+}
+
+// Scan looks for treadmills ("treadmill") or heart rate monitors ("hrm").
+func (a *App) Scan(kind string) error {
+	service := ftms.ServiceFitnessMachine
+	if kind == "hrm" {
+		service = ftms.ServiceHeartRate
+	} else if kind != "treadmill" {
+		return errors.New("unknown device kind")
+	}
+	a.mu.Lock()
+	if a.st.Scan.Running {
+		a.mu.Unlock()
+		return errors.New("a scan is already running")
+	}
+	a.st.Scan = ScanState{Kind: kind, Running: true}
+	a.notifyLocked()
+	a.mu.Unlock()
+
+	go func() {
+		err := a.ble.Scan(service, 8*time.Second, func(f treadmill.Found) {
+			a.update(func(st *State) {
+				for i, d := range st.Scan.Devices {
+					if d.Address == f.Address {
+						st.Scan.Devices[i] = f
+						return
+					}
+				}
+				st.Scan.Devices = append(st.Scan.Devices, f)
+			})
+		})
+		a.update(func(st *State) {
+			st.Scan.Running = false
+			if err != nil {
+				st.Scan.Error = err.Error()
+			}
+		})
+	}()
+	return nil
+}
+
+// ResetSession zeroes the distance and time counters.
+func (a *App) ResetSession() {
+	a.update(func(st *State) { st.DistanceM, st.MovingSec = 0, 0 })
+}
+
+// CreateReward creates the reward for an action on a platform and remembers
+// its ID, so redemptions can be matched exactly and refunded on failure.
+func (a *App) CreateReward(ctx context.Context, actionID, platform string) error {
+	var act *config.Action
+	for _, x := range a.Store.Get().Actions {
+		if x.ID == actionID {
+			act = &x
+			break
+		}
+	}
+	if act == nil {
+		return errors.New("action not found; save your actions first")
+	}
+	var id string
+	var err error
+	switch platform {
+	case "twitch":
+		id, err = a.Twitch.CreateReward(ctx, act.Name, act.Cost)
+	case "kick":
+		id, err = a.Kick.CreateReward(ctx, act.Name, act.Cost)
+	default:
+		return fmt.Errorf("unknown platform %q", platform)
+	}
+	if err != nil {
+		return err
+	}
+	return a.Store.Update(func(cfg *config.Config) {
+		for i := range cfg.Actions {
+			if cfg.Actions[i].ID == actionID {
+				if platform == "twitch" {
+					cfg.Actions[i].TwitchRewardID = id
+				} else {
+					cfg.Actions[i].KickRewardID = id
+				}
+			}
+		}
+	})
+}

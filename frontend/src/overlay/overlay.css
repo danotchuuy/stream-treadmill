@@ -1,0 +1,49 @@
+/* Transparent page: OBS composites this over the stream. */
+html,
+body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  color: #fff;
+}
+
+.overlay {
+  display: inline-flex;
+  gap: 12px;
+  padding: 12px;
+}
+
+.overlay.column {
+  flex-direction: column;
+}
+
+.stat {
+  min-width: 150px;
+  padding: 10px 18px 12px;
+  border-radius: 14px;
+  background: rgba(14, 16, 22, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.label {
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: #a9b4c7;
+}
+
+.value {
+  font-size: 44px;
+  font-weight: 700;
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+
+.unit {
+  margin-left: 6px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #a9b4c7;
+}
