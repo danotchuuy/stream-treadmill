@@ -137,6 +137,9 @@ func Open(dir string) (*Store, error) {
 	return s, nil
 }
 
+// Dir is the directory holding the config file.
+func (s *Store) Dir() string { return filepath.Dir(s.path) }
+
 // Get returns a copy of the current config.
 func (s *Store) Get() Config {
 	s.mu.Lock()

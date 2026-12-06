@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
-import { api, Config, fromUserSpeed, Limits, OverlayOptions, speedUnit, toUserSpeed, Units } from "../api";
+import { api, fetchDiagnostics, Config, fromUserSpeed, Limits, OverlayOptions, speedUnit, toUserSpeed, Units } from "../api";
 import { Card, Num, TabProps } from "./shared";
 
 export function SettingsTab({ config, setConfig, run }: TabProps) {
   const [draft, setDraft] = useState(config);
   const [copied, setCopied] = useState(false);
+  const [diag, setDiag] = useState("");
+  const [diagCopied, setDiagCopied] = useState(false);
+  const loadDiag = () => run(async () => setDiag(await fetchDiagnostics()));
+  const copyDiag = () =>
+    run(async () => {
+      const text = await fetchDiagnostics();
+      setDiag(text);
+      await navigator.clipboard.writeText(text);
+      setDiagCopied(true);
+      setTimeout(() => setDiagCopied(false), 1500);
+    });
   useEffect(() => setDraft(config), [config]);
   const dirty = JSON.stringify(draft) !== JSON.stringify(config);
   const u = draft.units;
@@ -89,6 +100,21 @@ export function SettingsTab({ config, setConfig, run }: TabProps) {
             </label>
           ))}
         </div>
+      </Card>
+
+      <Card title="Diagnostics">
+        <p className="hint">
+          A record of what the app did with Bluetooth, Twitch and Kick, for troubleshooting. It contains Bluetooth
+          device names and addresses and your channel names, but no passwords, tokens or sign-in codes. It is also
+          saved as <code>diagnostics.log</code> next to the settings file.
+        </p>
+        <div className="row">
+          <button className="primary" onClick={copyDiag}>
+            {diagCopied ? "Copied" : "Copy diagnostics"}
+          </button>
+          <button onClick={loadDiag}>{diag ? "Refresh" : "Show"}</button>
+        </div>
+        {diag && <textarea className="diag" readOnly value={diag} onFocus={(e) => e.target.select()} />}
       </Card>
 
       <div className="row sticky">

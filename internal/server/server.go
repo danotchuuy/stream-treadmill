@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"io/fs"
 	"net"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
+	"github.com/danotchuuy/stream-treadmill/internal/diag"
 )
 
 // wailsOrigins are the origins the desktop window's pages are served from.
@@ -194,6 +196,12 @@ func (s *Server) Handler() http.Handler {
 		return nil
 	})
 	api.HandleFunc("GET /api/events", s.events)
+	// Plain-text diagnostic log for troubleshooting. Read-only.
+	api.HandleFunc("GET /api/diagnostics", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-store")
+		_, _ = io.WriteString(w, diag.Text())
+	})
 	handle("GET /api/config", func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, http.StatusOK, s.publicConfig())
 		return nil

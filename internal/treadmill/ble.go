@@ -4,11 +4,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"tinygo.org/x/bluetooth"
 
+	"github.com/danotchuuy/stream-treadmill/internal/diag"
 	"github.com/danotchuuy/stream-treadmill/internal/ftms"
 )
 
@@ -37,7 +40,9 @@ func (b *BLE) adapter() (*bluetooth.Adapter, error) {
 	defer b.mu.Unlock()
 	a := bluetooth.DefaultAdapter
 	if !b.enabled {
-		if err := a.Enable(); err != nil {
+		err := a.Enable()
+		diag.Printf("ble: enable adapter: %v", errText(err))
+		if err != nil {
 			return nil, fmt.Errorf("bluetooth is unavailable: %w", err)
 		}
 		b.enabled = true
@@ -63,7 +68,13 @@ func (b *BLE) Scan(service uint16, d time.Duration, onFound func(Found)) error {
 	timer := time.AfterFunc(d, func() { _ = a.StopScan() })
 	defer timer.Stop()
 
-	return a.Scan(func(_ *bluetooth.Adapter, r bluetooth.ScanResult) {
+	diag.Printf("ble: scan start, %s, looking for service %s", d, want)
+	packets := 0
+	defer func() {
+		diag.Printf("ble: scan end: %d advertisements from %d devices", packets, len(reported))
+	}()
+	return scanErr(a.Scan(func(_ *bluetooth.Adapter, r bluetooth.ScanResult) {
+		packets++
 		f := Found{
 			Address: r.Address.String(),
 			Name:    r.LocalName(),
@@ -92,8 +103,35 @@ func (b *BLE) Scan(service uint16, d time.Duration, onFound func(Found)) error {
 		b.mu.Lock()
 		b.seen[f.Address] = r.Address
 		b.mu.Unlock()
+		diag.Printf("ble: seen %s (%s) rssi=%d name=%q match=%v services=%v",
+			f.Address, addressKind(r.Address), f.RSSI, f.Name, f.Match, r.ServiceUUIDs())
 		onFound(f)
-	})
+	}))
+}
+
+func scanErr(err error) error {
+	if err != nil {
+		diag.Printf("ble: scan failed: %v", err)
+	}
+	return err
+}
+
+func errText(err error) string {
+	if err == nil {
+		return "ok"
+	}
+	return "ERROR " + err.Error()
+}
+
+// addressKind describes what the top two bits of an address suggest.
+func addressKind(a bluetooth.Address) string {
+	switch a.MAC[5] >> 6 { // MAC is stored least significant byte first
+	case 0b01:
+		return "random-resolvable or public"
+	case 0b11:
+		return "random-static or public"
+	}
+	return "public or random-non-resolvable"
 }
 
 func (b *BLE) connect(address string) (bluetooth.Device, error) {
@@ -105,28 +143,73 @@ func (b *BLE) connect(address string) (bluetooth.Device, error) {
 	addr, ok := b.seen[address]
 	b.mu.Unlock()
 	if !ok {
+		diag.Printf("ble: connect %s: not in scan results", address)
 		return bluetooth.Device{}, errors.New("device not found; scan again")
 	}
-	// The library's default of 10 s is too short for phones, which advertise
-	// slowly (seconds apart) whenever the broadcasting app is not on screen.
-	dev, err := a.Connect(addr, bluetooth.ConnectionParams{ConnectionTimeout: bluetooth.NewDuration(connectTimeout)})
-	if err != nil {
-		return dev, fmt.Errorf("could not connect (%w, waited up to %d s). Keep the device awake and nearby, "+
-			"and make sure no other app, phone or PC is connected to it", err, int(connectTimeout.Seconds()))
+	var dev bluetooth.Device
+	for i, try := range connectAttempts(addr) {
+		start := time.Now()
+		// The library's default of 10 s is too short for phones, which
+		// advertise slowly whenever the broadcasting app is not on screen.
+		dev, err = a.Connect(try, bluetooth.ConnectionParams{ConnectionTimeout: bluetooth.NewDuration(attemptTimeout)})
+		diag.Printf("ble: connect %s attempt %d (as random=%v, bits say %s): %s after %s",
+			address, i+1, try.IsRandom(), addressKind(try), errText(err), time.Since(start).Round(time.Millisecond))
+		if err == nil {
+			return dev, nil
+		}
 	}
-	return dev, nil
+	return dev, fmt.Errorf("could not connect (%w). Keep the device awake and nearby, "+
+		"and make sure no other app, phone or PC is connected to it", err)
 }
 
-const connectTimeout = 30 * time.Second
+const attemptTimeout = 15 * time.Second
+
+// connectAttempts returns the address variants to try, most likely first.
+//
+// Windows must be told whether an address is public or random, and a scan
+// does not say which it is. Phones and watches use random addresses, which
+// have 01 or 11 in the top two bits; treadmills usually have public ones,
+// which can have any bits. So guess from the bits and fall back to the other.
+func connectAttempts(addr bluetooth.Address) []bluetooth.Address {
+	if runtime.GOOS != "windows" {
+		return []bluetooth.Address{addr}
+	}
+	top := addr.MAC[5] >> 6 // MAC is stored least significant byte first
+	random, public := addr, addr
+	random.SetRandom(true)
+	public.SetRandom(false)
+	if top == 0b01 || top == 0b11 {
+		return []bluetooth.Address{random, public}
+	}
+	return []bluetooth.Address{public, random}
+}
 
 func findChars(dev bluetooth.Device, service uint16) (map[uint16]bluetooth.DeviceCharacteristic, error) {
-	svcs, err := dev.DiscoverServices([]bluetooth.UUID{bluetooth.New16BitUUID(service)})
-	if err != nil || len(svcs) == 0 {
+	// Discover everything rather than just the wanted service, so the log
+	// shows what the device really offers when the wanted one is missing.
+	svcs, err := dev.DiscoverServices(nil)
+	diag.Printf("ble: discover services: %s, found %d", errText(err), len(svcs))
+	if err != nil {
+		return nil, fmt.Errorf("could not read the device's services: %w", err)
+	}
+	want := bluetooth.New16BitUUID(service)
+	var svc *bluetooth.DeviceService
+	for i := range svcs {
+		diag.Printf("ble:   service %s", svcs[i].UUID())
+		if svcs[i].UUID() == want {
+			svc = &svcs[i]
+		}
+	}
+	if svc == nil {
 		return nil, fmt.Errorf("service 0x%04X not found on device", service)
 	}
-	chars, err := svcs[0].DiscoverCharacteristics(nil)
+	chars, err := svc.DiscoverCharacteristics(nil)
+	diag.Printf("ble: discover characteristics of %s: %s, found %d", want, errText(err), len(chars))
 	if err != nil {
 		return nil, err
+	}
+	for _, c := range chars {
+		diag.Printf("ble:   characteristic %s", c.UUID())
 	}
 	out := map[uint16]bluetooth.DeviceCharacteristic{}
 	for _, id := range []uint16{
@@ -141,6 +224,17 @@ func findChars(dev bluetooth.Device, service uint16) (map[uint16]bluetooth.Devic
 		}
 	}
 	return out, nil
+}
+
+// rawLogger logs the first few packets of a notification stream in hex, which
+// is enough to check the decoding without flooding the log.
+func rawLogger(label string) func([]byte) {
+	var n atomic.Int32
+	return func(p []byte) {
+		if c := n.Add(1); c <= 5 {
+			diag.Printf("ble: %s packet %d: % x", label, c, p)
+		}
+	}
 }
 
 // link watches a connection and reports when it drops.
@@ -169,6 +263,7 @@ func (l *link) watch() {
 				closed := false
 				l.once.Do(func() { close(l.stop); closed = true })
 				if closed && l.onClosed != nil {
+					diag.Printf("ble: link lost")
 					l.onClosed(errors.New("bluetooth connection lost"))
 				}
 				return
@@ -212,17 +307,23 @@ func (b *BLE) ConnectTreadmill(address, name string, h Handlers) (Device, error)
 	t := &bleTreadmill{info: Info{Name: name}, control: control, resp: make(chan ftms.Response, 4)}
 	buf := make([]byte, 16)
 	if c, ok := chars[ftms.CharSupportedSpeedRange]; ok {
-		if n, err := c.Read(buf); err == nil {
+		n, err := c.Read(buf)
+		diag.Printf("ble: read speed range: %s, % x", errText(err), buf[:max(n, 0)])
+		if err == nil {
 			t.info.Speed, _ = ftms.ParseSpeedRange(buf[:n])
 		}
 	}
 	if c, ok := chars[ftms.CharSupportedInclination]; ok {
-		if n, err := c.Read(buf); err == nil {
+		n, err := c.Read(buf)
+		diag.Printf("ble: read incline range: %s, % x", errText(err), buf[:max(n, 0)])
+		if err == nil {
 			t.info.Incline, _ = ftms.ParseInclinationRange(buf[:n])
 		}
 	}
 
+	logData, logCtl := rawLogger("treadmill data"), rawLogger("control point")
 	err = control.EnableNotifications(func(p []byte) {
+		logCtl(p)
 		if r, ok := ftms.ParseResponse(p); ok {
 			select {
 			case t.resp <- r:
@@ -230,14 +331,17 @@ func (b *BLE) ConnectTreadmill(address, name string, h Handlers) (Device, error)
 			}
 		}
 	})
+	diag.Printf("ble: subscribe control point: %s", errText(err))
 	if err == nil {
 		err = data.EnableNotifications(func(p []byte) {
+			logData(p)
 			d, err := ftms.ParseTreadmillData(p)
 			if err != nil || h.OnSample == nil {
 				return
 			}
 			h.OnSample(Sample{SpeedKmh: d.SpeedKmh, InclinePct: d.InclinePct, DistanceM: d.DistanceM, HeartRate: d.HeartRate})
 		})
+		diag.Printf("ble: subscribe treadmill data: %s", errText(err))
 	}
 	if err == nil {
 		err = t.command(ftms.RequestControl())
@@ -251,9 +355,10 @@ func (b *BLE) ConnectTreadmill(address, name string, h Handlers) (Device, error)
 }
 
 // command writes one control point command and waits for its indication.
-func (t *bleTreadmill) command(p []byte) error {
+func (t *bleTreadmill) command(p []byte) (err error) {
 	t.cmdMu.Lock()
 	defer t.cmdMu.Unlock()
+	defer func() { diag.Printf("ble: command % x: %s", p, errText(err)) }()
 	for len(t.resp) > 0 {
 		<-t.resp
 	}
@@ -295,11 +400,14 @@ func (b *BLE) ConnectHeartRate(address string, onHR func(int), onClosed func(err
 		if !ok {
 			err = errors.New("heart rate measurement not available")
 		} else {
+			logHR := rawLogger("heart rate")
 			err = c.EnableNotifications(func(p []byte) {
+				logHR(p)
 				if bpm, err := ftms.ParseHeartRate(p); err == nil {
 					onHR(bpm)
 				}
 			})
+			diag.Printf("ble: subscribe heart rate: %s", errText(err))
 		}
 	}
 	if err != nil {

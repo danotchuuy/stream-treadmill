@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/danotchuuy/stream-treadmill/internal/config"
+	"github.com/danotchuuy/stream-treadmill/internal/diag"
 	"github.com/danotchuuy/stream-treadmill/internal/ftms"
 	"github.com/danotchuuy/stream-treadmill/internal/kick"
 	"github.com/danotchuuy/stream-treadmill/internal/treadmill"
@@ -91,14 +92,21 @@ func New(store *config.Store, kickRedirect string) *App {
 		Handle: func(id, title, user string) (bool, bool, string) {
 			return a.Redeem("twitch", id, title, user)
 		},
-		OnStatus: func(s twitch.Status) { a.update(func(st *State) { st.Twitch = s }) },
+		OnStatus: func(s twitch.Status) {
+			// The sign-in code is deliberately left out of the log.
+			diag.Printf("twitch: %s user=%q error=%q", s.State, s.User, s.Error)
+			a.update(func(st *State) { st.Twitch = s })
+		},
 	}
 	a.Kick = &kick.Client{
 		Store: store, RedirectURI: kickRedirect,
 		Handle: func(id, title, user string) (bool, bool, string) {
 			return a.Redeem("kick", id, title, user)
 		},
-		OnStatus: func(s kick.Status) { a.update(func(st *State) { st.Kick = s }) },
+		OnStatus: func(s kick.Status) {
+			diag.Printf("kick: %s user=%q error=%q", s.State, s.User, s.Error)
+			a.update(func(st *State) { st.Kick = s })
+		},
 	}
 	return a
 }
@@ -161,6 +169,7 @@ func (a *App) Snapshot() State {
 }
 
 func (a *App) logLocked(e LogEntry) {
+	diag.Printf("action: platform=%s user=%q action=%q ok=%v: %s", e.Platform, e.User, e.Action, e.OK, e.Message)
 	e.Time = time.Now()
 	a.st.Log = append([]LogEntry{e}, a.st.Log...)
 	if len(a.st.Log) > 50 {
@@ -217,6 +226,9 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	a.devGen++
 	a.lastSample, a.lastDevDist = time.Time{}, nil
 	a.engine.reset()
+	if dev != nil || errMsg != "" {
+		diag.Printf("treadmill: disconnected %s", errMsg)
+	}
 	a.st.Treadmill = DeviceState{Status: "disconnected", Error: errMsg}
 	a.st.SpeedKmh, a.st.InclinePct = 0, 0
 	if a.hrm == nil {
@@ -242,6 +254,7 @@ func (a *App) ConnectTreadmill(address, name string) {
 	a.mu.Lock()
 	a.devGen++
 	gen := a.devGen
+	diag.Printf("treadmill: connecting to %q %s", name, address)
 	a.st.Treadmill = DeviceState{Status: "connecting", Name: name, Simulated: address == ""}
 	a.notifyLocked()
 	a.mu.Unlock()
@@ -273,10 +286,12 @@ func (a *App) ConnectTreadmill(address, name string) {
 			return
 		}
 		if err != nil {
+			diag.Printf("treadmill: connect failed: %v", err)
 			a.st.Treadmill = DeviceState{Status: "disconnected", Error: err.Error()}
 		} else {
 			a.dev = dev
 			info := dev.Info()
+			diag.Printf("treadmill: connected, speed range %+v, incline range %+v", info.Speed, info.Incline)
 			a.st.Treadmill = DeviceState{Status: "connected", Name: info.Name, Simulated: info.Simulated}
 		}
 		a.notifyLocked()
@@ -303,6 +318,7 @@ func (a *App) ConnectHRM(address, name string) {
 	a.mu.Lock()
 	a.hrmGen++
 	gen := a.hrmGen
+	diag.Printf("hrm: connecting to %q %s", name, address)
 	a.st.HRM = DeviceState{Status: "connecting", Name: name}
 	a.notifyLocked()
 	a.mu.Unlock()
@@ -337,8 +353,10 @@ func (a *App) ConnectHRM(address, name string) {
 			return
 		}
 		if err != nil {
+			diag.Printf("hrm: connect failed: %v", err)
 			a.st.HRM = DeviceState{Status: "disconnected", Error: err.Error()}
 		} else {
+			diag.Printf("hrm: connected")
 			a.hrm = h
 			a.st.HRM = DeviceState{Status: "connected", Name: name}
 		}

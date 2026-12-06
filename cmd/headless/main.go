@@ -10,6 +10,7 @@ import (
 	"github.com/danotchuuy/stream-treadmill/frontend"
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
+	"github.com/danotchuuy/stream-treadmill/internal/diag"
 	"github.com/danotchuuy/stream-treadmill/internal/server"
 )
 
@@ -21,6 +22,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	diag.Init(store.Dir())
 	srv := &server.Server{Port: store.Get().Port, Assets: frontend.Dist()}
 	app := core.New(store, srv.KickRedirectURI())
 	srv.App = app

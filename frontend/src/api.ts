@@ -113,6 +113,13 @@ export async function api<T = unknown>(method: "GET" | "POST" | "PUT", path: str
   return data as T;
 }
 
+/** The diagnostic log as plain text. */
+export async function fetchDiagnostics(): Promise<string> {
+  const res = await fetch((await apiBase()) + "/api/diagnostics");
+  if (!res.ok) throw new Error(`Could not load diagnostics (${res.status})`);
+  return res.text();
+}
+
 /** Live state from the backend; null until the first update arrives. */
 export function useLiveState(): { state: LiveState | null; online: boolean } {
   const [state, setState] = useState<LiveState | null>(null);

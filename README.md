@@ -88,4 +88,9 @@ Notes:
 - Kick only delivers events to public webhooks, which a desktop app cannot receive. The app polls Kick's pending
   redemptions every 3 seconds instead, so Kick rewards must use the request queue (not "skip queue"), and Kick
   redemptions show a viewer ID rather than a username.
+- Settings → Diagnostics shows a log of every Bluetooth, Twitch and Kick step (also saved as `diagnostics.log` beside
+  the config, and served at `GET /api/diagnostics`). It holds device names and addresses and channel names, but no
+  tokens or sign-in codes.
+- `third_party/tinygo-bluetooth` is tinygo.org/x/bluetooth with one patch: on Windows it passes the random address
+  type when connecting, which phones and watches need.
 - Settings and sign-in tokens are stored unencrypted in `%APPDATA%\StreamTreadmill\config.json`.
