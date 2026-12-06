@@ -60,6 +60,16 @@ func TestGuardAndRoutes(t *testing.T) {
 		}
 	}
 
+	// Overlay style is validated: a config round-trips, a bad colour does not.
+	cfg := do("GET", "/api/config", "", nil).Body.String()
+	if got := do("PUT", "/api/config", cfg, json).Code; got != 200 {
+		t.Errorf("saving the unchanged config: got %d", got)
+	}
+	bad := strings.Replace(cfg, `"textColor":"#ffffff"`, `"textColor":"red;}body{display:none"`, 1)
+	if bad == cfg || do("PUT", "/api/config", bad, json).Code != 400 {
+		t.Error("an invalid overlay colour was accepted")
+	}
+
 	// Credentials never leave through the config endpoint.
 	_ = store.Update(func(c *config.Config) { c.Kick.ClientSecret, c.Twitch.AccessToken = "s3cret", "t0ken" })
 	body := do("GET", "/api/config", "", nil).Body.String()

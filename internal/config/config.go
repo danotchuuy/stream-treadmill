@@ -51,6 +51,48 @@ type Overlay struct {
 	ShowDistance  bool `json:"showDistance"`
 	ShowIncline   bool `json:"showIncline"`
 	ShowHeartRate bool `json:"showHeartRate"`
+	ShowTotal     bool `json:"showTotal"` // lifetime distance
+	ShowTime      bool `json:"showTime"`  // moving time this session
+
+	// Style. Colours are "#rrggbb".
+	Layout            string  `json:"layout"` // "row" or "column"
+	FontFamily        string  `json:"fontFamily"`
+	Scale             float64 `json:"scale"` // 1 = default size
+	TextColor         string  `json:"textColor"`
+	LabelColor        string  `json:"labelColor"`
+	BackgroundColor   string  `json:"backgroundColor"`
+	BackgroundOpacity float64 `json:"backgroundOpacity"` // 0..1
+	CornerRadius      int     `json:"cornerRadius"`      // px at scale 1
+	Gap               int     `json:"gap"`               // px between tiles at scale 1
+	ShowLabels        bool    `json:"showLabels"`
+	// CustomCSS is appended to the overlay page for anything the controls
+	// above do not cover.
+	CustomCSS string `json:"customCss"`
+}
+
+// DefaultOverlay is the look the overlay ships with.
+func DefaultOverlay() Overlay {
+	return Overlay{
+		ShowSpeed: true, ShowDistance: true, ShowIncline: true, ShowHeartRate: true,
+		Layout: "row", FontFamily: "Segoe UI", Scale: 1,
+		TextColor: "#ffffff", LabelColor: "#a9b4c7",
+		BackgroundColor: "#0e1016", BackgroundOpacity: 0.78,
+		CornerRadius: 14, Gap: 12, ShowLabels: true,
+	}
+}
+
+// SavedDevice identifies a Bluetooth device for reconnecting. The name
+// matters as much as the address: phones change address every few minutes.
+type SavedDevice struct {
+	Name    string `json:"name"`
+	Address string `json:"address"`
+}
+
+type Devices struct {
+	Treadmill SavedDevice `json:"treadmill"`
+	HRM       SavedDevice `json:"hrm"`
+	// AutoReconnect connects to both when the app starts.
+	AutoReconnect bool `json:"autoReconnect"`
 }
 
 type Twitch struct {
@@ -78,6 +120,10 @@ type Config struct {
 	Actions []Action `json:"actions"`
 	Twitch  Twitch   `json:"twitch"`
 	Kick    Kick     `json:"kick"`
+	// Devices remembers the last treadmill and heart rate monitor used.
+	Devices Devices `json:"devices"`
+	// TotalDistanceM is the lifetime distance walked on real treadmills.
+	TotalDistanceM float64 `json:"totalDistanceM"`
 }
 
 const DefaultPort = 47821
@@ -90,7 +136,7 @@ func Default() Config {
 		Port:    DefaultPort,
 		Units:   "imperial",
 		Limits:  Limits{MinSpeedKmh: 1 * kmPerMile, MaxSpeedKmh: 4 * kmPerMile, MinInclinePct: 0, MaxInclinePct: 6, CooldownSec: 10},
-		Overlay: Overlay{ShowSpeed: true, ShowDistance: true, ShowIncline: true, ShowHeartRate: true},
+		Overlay: DefaultOverlay(),
 		Actions: []Action{
 			{ID: "speed-up", Name: "Treadmill: speed up", Enabled: true, Type: SpeedDelta, Value: 0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 500},
 			{ID: "slow-down", Name: "Treadmill: slow down", Enabled: true, Type: SpeedDelta, Value: -0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 300},

@@ -51,8 +51,9 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
    enabled, treadmill connected and not already at that limit), its cooldown is set on Twitch, and it is refunded
    automatically when an action is refused. All of them are hidden when the app closes. Rewards you create by hand also work if the title matches the
    action name, but are not refunded on Twitch.
-5. **OBS:** add a Browser source pointing at `http://127.0.0.1:47821/overlay` (about 840 × 120; add `?layout=column`
-   for a vertical stack).
+5. **OBS:** add a Browser source pointing at `http://127.0.0.1:47821/overlay`. The Overlay tab chooses what it shows
+   (speed, session distance, incline, heart rate, moving time, lifetime distance) and how it looks (layout, font,
+   size, colours, opacity, corners, spacing, plus optional custom CSS), with a live preview. OBS updates when you save.
 6. Turn **Viewer control** on when you are ready. It is off every time the app starts.
 
 ## Stream Deck plugin
@@ -120,6 +121,12 @@ Notes:
   digest GitHub publishes for the asset. Builds are not code-signed. For the updater to see a release, tag it
   `vX.Y.Z`, attach the build as `StreamTreadmill.exe`, and build with
   `-ldflags "-X github.com/danotchuuy/stream-treadmill/internal/diag.Version=vX.Y.Z"`.
+- The last treadmill and heart rate monitor are remembered. "Reconnect" on the Dashboard or Devices tab finds them
+  by name without a manual scan (phones change their Bluetooth address every few minutes), and an option on the
+  Devices tab reconnects both when the app starts.
+- Distance is tracked two ways: the session distance, cleared by "Reset session distance and time" on the Dashboard,
+  and a lifetime total that is saved every 30 seconds and survives restarts (reset under Settings). Walking on the
+  simulated treadmill does not count towards the total.
 - Settings → Diagnostics shows a log of every Bluetooth, Twitch and Kick step (also saved as `diagnostics.log` beside
   the config, and served at `GET /api/diagnostics`). It holds device names and addresses and channel names, but no
   tokens or sign-in codes.

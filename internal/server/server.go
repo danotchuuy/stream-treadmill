@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -171,6 +172,9 @@ func validate(c *config.Config) error {
 	if l.CooldownSec < 0 {
 		return errors.New("cooldown cannot be negative")
 	}
+	if err := validateOverlay(&c.Overlay); err != nil {
+		return err
+	}
 	ids := map[string]bool{}
 	for _, a := range c.Actions {
 		if a.ID == "" || ids[a.ID] {
@@ -188,6 +192,34 @@ func validate(c *config.Config) error {
 		if a.DurationSec < 0 || a.CooldownSec < 0 || a.Cost < 0 {
 			return fmt.Errorf("action %q has a negative duration, cooldown or cost", a.Name)
 		}
+	}
+	return nil
+}
+
+var hexColor = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
+
+func validateOverlay(o *config.Overlay) error {
+	if o.Layout != "row" && o.Layout != "column" {
+		return errors.New("overlay layout must be row or column")
+	}
+	for _, c := range []string{o.TextColor, o.LabelColor, o.BackgroundColor} {
+		if !hexColor.MatchString(c) {
+			return errors.New("overlay colours must look like #1a2b3c")
+		}
+	}
+	// The font name goes into a CSS value, so keep it to a plain name list.
+	if len(o.FontFamily) > 100 || strings.ContainsAny(o.FontFamily, ";{}<>\\()") {
+		return errors.New("overlay font must be a plain font name")
+	}
+	switch {
+	case o.Scale < 0.4 || o.Scale > 4:
+		return errors.New("overlay size must be between 40% and 400%")
+	case o.BackgroundOpacity < 0 || o.BackgroundOpacity > 1:
+		return errors.New("overlay background opacity must be between 0 and 1")
+	case o.CornerRadius < 0 || o.CornerRadius > 80, o.Gap < 0 || o.Gap > 80:
+		return errors.New("overlay corner radius and spacing must be between 0 and 80")
+	case len(o.CustomCSS) > 20000:
+		return errors.New("overlay custom CSS is limited to 20,000 characters")
 	}
 	return nil
 }
@@ -257,6 +289,10 @@ func (s *Server) Handler() http.Handler {
 		app.ResetSession()
 		return ok(w)
 	})
+	handle("POST /api/total/reset", func(w http.ResponseWriter, r *http.Request) error {
+		app.ResetTotal()
+		return ok(w)
+	})
 
 	type deviceReq struct {
 		Kind    string  `json:"kind"`
@@ -292,6 +328,38 @@ func (s *Server) Handler() http.Handler {
 			app.ConnectHRM(in.Address, in.Name)
 		default:
 			return errors.New("unknown device kind")
+		}
+		return ok(w)
+	})
+	handle("POST /api/devices/reconnect", func(w http.ResponseWriter, r *http.Request) error {
+		var in deviceReq
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.Reconnect(in.Kind); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/devices/forget", func(w http.ResponseWriter, r *http.Request) error {
+		var in deviceReq
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.Forget(in.Kind); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/devices/auto-reconnect", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.SetAutoReconnect(in.Enabled); err != nil {
+			return err
 		}
 		return ok(w)
 	})

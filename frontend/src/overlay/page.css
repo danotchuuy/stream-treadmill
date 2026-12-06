@@ -1,0 +1,7 @@
+/* Transparent page: OBS composites this over the stream. */
+html,
+body {
+  margin: 0;
+  background: transparent;
+  overflow: hidden;
+}

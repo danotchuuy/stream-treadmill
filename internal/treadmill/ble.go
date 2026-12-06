@@ -141,7 +141,12 @@ func addressKind(a bluetooth.Address) string {
 // on Windows a connection to a phone or watch came up in a fraction of a
 // second while a scan was active and timed out without one. Scanning first
 // also shows whether the device is still advertising at all.
-func (b *BLE) connect(address string) (bluetooth.Device, func(), error) {
+//
+// With byName set (reconnecting to a remembered device) the device does not
+// need to have been scanned first, and one advertising under the remembered
+// name is accepted when the address has changed: phones rotate their
+// Bluetooth address every few minutes.
+func (b *BLE) connect(address, name string, byName bool) (bluetooth.Device, func(), error) {
 	none := bluetooth.Device{}
 	a, err := b.adapter()
 	if err != nil {
@@ -150,10 +155,11 @@ func (b *BLE) connect(address string) (bluetooth.Device, func(), error) {
 	b.mu.Lock()
 	addr, ok := b.seen[address]
 	b.mu.Unlock()
-	if !ok {
+	if !ok && !byName {
 		diag.Printf("ble: connect %s: not in scan results", address)
 		return none, nil, errors.New("device not found; scan again")
 	}
+	var found sync.Mutex // guards addr once the scan below is running
 
 	// Take over the scanner, ending a scan the user started if need be.
 	if !b.scanMu.TryLock() {
@@ -165,11 +171,16 @@ func (b *BLE) connect(address string) (bluetooth.Device, func(), error) {
 	var adverts atomic.Int32
 	go func() {
 		scanDone <- a.Scan(func(_ *bluetooth.Adapter, r bluetooth.ScanResult) {
-			if r.Address.String() != address {
+			sameAddress := r.Address.String() == address
+			if !sameAddress && !(byName && name != "" && r.LocalName() == name) {
 				return
 			}
 			if n := adverts.Add(1); n == 1 {
-				diag.Printf("ble: connect %s: device is advertising, rssi=%d", address, r.RSSI)
+				diag.Printf("ble: connect %s: device is advertising as %s (name match only: %v), rssi=%d",
+					address, r.Address.String(), !sameAddress, r.RSSI)
+				found.Lock()
+				addr = r.Address
+				found.Unlock()
 				close(seen)
 			}
 		})
@@ -199,6 +210,10 @@ func (b *BLE) connect(address string) (bluetooth.Device, func(), error) {
 	case err := <-scanDone:
 		scanDone <- err
 		diag.Printf("ble: connect %s: scan ended early: %s", address, errText(err))
+		if !ok { // never scanned, so there is no address to fall back on
+			release()
+			return none, nil, fmt.Errorf("could not scan for the device: %s", errText(err))
+		}
 	case <-time.After(10 * time.Second):
 		diag.Printf("ble: connect %s: no advertisement from the device in 10 s", address)
 		release()
@@ -206,8 +221,11 @@ func (b *BLE) connect(address string) (bluetooth.Device, func(), error) {
 			"then scan and connect again")
 	}
 
+	found.Lock()
+	target := addr
+	found.Unlock()
 	var dev bluetooth.Device
-	for i, try := range connectAttempts(addr) {
+	for i, try := range connectAttempts(target) {
 		start := time.Now()
 		// The library's default of 10 s is too short for phones, which
 		// advertise slowly whenever the broadcasting app is not on screen.
@@ -371,8 +389,8 @@ type bleTreadmill struct {
 
 // ConnectTreadmill connects to an FTMS treadmill found by a previous scan and
 // takes control of it.
-func (b *BLE) ConnectTreadmill(address, name string, h Handlers) (Device, error) {
-	dev, release, err := b.connect(address)
+func (b *BLE) ConnectTreadmill(address, name string, reconnect bool, h Handlers) (Device, error) {
+	dev, release, err := b.connect(address, name, reconnect)
 	if err != nil {
 		return nil, err
 	}
@@ -480,8 +498,8 @@ func (t *bleTreadmill) SetIncline(pct float64) error {
 }
 
 // ConnectHeartRate connects to a standard BLE heart rate monitor.
-func (b *BLE) ConnectHeartRate(address string, onHR func(int), onClosed func(error)) (io.Closer, error) {
-	dev, release, err := b.connect(address)
+func (b *BLE) ConnectHeartRate(address, name string, reconnect bool, onHR func(int), onClosed func(error)) (io.Closer, error) {
+	dev, release, err := b.connect(address, name, reconnect)
 	if err != nil {
 		return nil, err
 	}

@@ -4,11 +4,12 @@ import { api, Config, openExternal, UpdateStatus, useLiveState, useUpdateStatus 
 import { ActionsTab } from "./ActionsTab";
 import { Dashboard } from "./Dashboard";
 import { DevicesTab } from "./DevicesTab";
+import { OverlayTab } from "./OverlayTab";
 import { PlatformsTab } from "./PlatformsTab";
 import { SettingsTab } from "./SettingsTab";
 import "./panel.css";
 
-const tabs = ["Dashboard", "Devices", "Actions", "Platforms", "Settings"] as const;
+const tabs = ["Dashboard", "Devices", "Actions", "Platforms", "Overlay", "Settings"] as const;
 type Tab = (typeof tabs)[number];
 
 /** Runs a request and reports failure in the banner; resolves true on success. */
@@ -95,6 +96,7 @@ function App() {
         {tab === "Devices" && <DevicesTab {...props} />}
         {tab === "Actions" && <ActionsTab {...props} />}
         {tab === "Platforms" && <PlatformsTab {...props} />}
+        {tab === "Overlay" && <OverlayTab {...props} />}
         {tab === "Settings" && <SettingsTab {...props} />}
       </main>
     </div>

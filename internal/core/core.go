@@ -19,10 +19,13 @@ import (
 )
 
 type DeviceState struct {
-	Status    string `json:"status"` // disconnected, connecting, connected
-	Name      string `json:"name"`
-	Simulated bool   `json:"simulated"`
-	Error     string `json:"error"`
+	Status string `json:"status"` // disconnected, connecting, connected
+	Name   string `json:"name"`
+	// Remembered is the name of the last device of this kind, offered for
+	// one-press reconnecting; empty when there is none.
+	Remembered string `json:"remembered"`
+	Simulated  bool   `json:"simulated"`
+	Error      string `json:"error"`
 }
 
 type ScanState struct {
@@ -47,8 +50,10 @@ type State struct {
 	HRM        DeviceState `json:"hrm"`
 	SpeedKmh   float64     `json:"speedKmh"`
 	InclinePct float64     `json:"inclinePct"`
-	DistanceM  float64     `json:"distanceM"`
-	HeartRate  int         `json:"heartRate"`
+	DistanceM  float64     `json:"distanceM"` // this session
+	// TotalDistanceM is the lifetime total, kept across sessions.
+	TotalDistanceM float64 `json:"totalDistanceM"`
+	HeartRate      int     `json:"heartRate"`
 	// MovingSec is time spent with the belt moving this session.
 	MovingSec     float64 `json:"movingSec"`
 	ViewerControl bool    `json:"viewerControl"`
@@ -58,7 +63,9 @@ type State struct {
 	Scan   ScanState     `json:"scan"`
 	Twitch twitch.Status `json:"twitch"`
 	Kick   kick.Status   `json:"kick"`
-	Log    []LogEntry    `json:"log"`
+	// AutoReconnect: connect to the remembered devices when the app starts.
+	AutoReconnect bool       `json:"autoReconnect"`
+	Log           []LogEntry `json:"log"`
 	// Actions says, per action ID, whether viewers can use it right now.
 	Actions map[string]ActionStatus `json:"actions"`
 	// Copied from config so the overlay needs only this one stream.
@@ -94,6 +101,7 @@ func New(store *config.Store, kickRedirect string) *App {
 	a := &App{Store: store, ble: treadmill.NewBLE(), subs: map[chan struct{}]struct{}{}}
 	a.st.Treadmill.Status, a.st.HRM.Status = "disconnected", "disconnected"
 	a.st.Twitch.State, a.st.Kick.State = "disconnected", "disconnected"
+	a.st.TotalDistanceM = store.Get().TotalDistanceM
 	a.engine.init()
 	a.Twitch = &twitch.Client{
 		Store: store,
@@ -124,10 +132,18 @@ func (a *App) Start() {
 	a.Twitch.Start()
 	a.Kick.Start()
 	go a.rewardLoop()
+	go a.totalLoop()
+	if a.Store.Get().Devices.AutoReconnect {
+		// Connecting only reads from the devices; nothing moves until the
+		// operator or an armed viewer action says so.
+		_ = a.Reconnect("treadmill")
+		_ = a.Reconnect("hrm")
+	}
 }
 
 // Close releases the Bluetooth devices.
 func (a *App) Close() {
+	a.saveTotal()
 	a.hideRewards()
 	a.DisconnectTreadmill()
 	a.DisconnectHRM()
@@ -175,6 +191,8 @@ func (a *App) Snapshot() State {
 	s.Log = append([]LogEntry{}, a.st.Log...)
 	s.Scan.Devices = append([]treadmill.Found{}, a.st.Scan.Devices...)
 	s.Units, s.Overlay = cfg.Units, cfg.Overlay
+	s.Treadmill.Remembered, s.HRM.Remembered = cfg.Devices.Treadmill.Name, cfg.Devices.HRM.Name
+	s.AutoReconnect = cfg.Devices.AutoReconnect
 	s.Actions = make(map[string]ActionStatus, len(cfg.Actions))
 	for _, act := range cfg.Actions {
 		s.Actions[act.ID] = a.actionStatusLocked(act, cfg.Limits)
@@ -225,15 +243,20 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 	if a.st.SpeedKmh > 0.1 {
 		a.st.MovingSec += dt
 	}
+	var walked float64
 	if s.DistanceM != nil {
 		// Add the machine's own distance deltas; a drop means it was reset.
 		if a.lastDevDist != nil && *s.DistanceM >= *a.lastDevDist {
-			a.st.DistanceM += *s.DistanceM - *a.lastDevDist
+			walked = *s.DistanceM - *a.lastDevDist
 		}
 		d := *s.DistanceM
 		a.lastDevDist = &d
 	} else {
-		a.st.DistanceM += a.st.SpeedKmh / 3.6 * dt
+		walked = a.st.SpeedKmh / 3.6 * dt
+	}
+	a.st.DistanceM += walked
+	if !a.st.Treadmill.Simulated { // simulated walking does not count
+		a.st.TotalDistanceM += walked
 	}
 	// A dedicated heart rate monitor wins over the treadmill's hand grips.
 	if s.HeartRate != nil && a.hrm == nil {
@@ -273,7 +296,9 @@ func (a *App) DisconnectTreadmill() {
 
 // ConnectTreadmill connects in the background; progress shows up in State.
 // An empty address connects the simulator.
-func (a *App) ConnectTreadmill(address, name string) {
+func (a *App) ConnectTreadmill(address, name string) { a.connectTreadmill(address, name, false) }
+
+func (a *App) connectTreadmill(address, name string, reconnect bool) {
 	a.DisconnectTreadmill()
 	a.mu.Lock()
 	a.devGen++
@@ -299,7 +324,10 @@ func (a *App) ConnectTreadmill(address, name string) {
 		if address == "" {
 			dev = treadmill.NewSim(h)
 		} else {
-			dev, err = a.ble.ConnectTreadmill(address, name, h)
+			dev, err = a.ble.ConnectTreadmill(address, name, reconnect, h)
+			if err == nil {
+				a.remember("treadmill", name, address)
+			}
 		}
 		a.mu.Lock()
 		if gen != a.devGen { // user moved on while we were connecting
@@ -337,7 +365,9 @@ func (a *App) DisconnectHRM() {
 	}
 }
 
-func (a *App) ConnectHRM(address, name string) {
+func (a *App) ConnectHRM(address, name string) { a.connectHRM(address, name, false) }
+
+func (a *App) connectHRM(address, name string, reconnect bool) {
 	a.DisconnectHRM()
 	a.mu.Lock()
 	a.hrmGen++
@@ -348,7 +378,7 @@ func (a *App) ConnectHRM(address, name string) {
 	a.mu.Unlock()
 
 	go func() {
-		h, err := a.ble.ConnectHeartRate(address,
+		h, err := a.ble.ConnectHeartRate(address, name, reconnect,
 			func(bpm int) {
 				a.mu.Lock()
 				if gen == a.hrmGen {
@@ -381,12 +411,60 @@ func (a *App) ConnectHRM(address, name string) {
 			a.st.HRM = DeviceState{Status: "disconnected", Error: err.Error()}
 		} else {
 			diag.Printf("hrm: connected")
+			a.remember("hrm", name, address)
 			a.hrm = h
 			a.st.HRM = DeviceState{Status: "connected", Name: name}
 		}
 		a.notifyLocked()
 		a.mu.Unlock()
 	}()
+}
+
+// remember records a device that just connected, for Reconnect.
+func (a *App) remember(kind, name, address string) {
+	_ = a.Store.Update(func(c *config.Config) {
+		d := config.SavedDevice{Name: name, Address: address}
+		if kind == "hrm" {
+			c.Devices.HRM = d
+		} else {
+			c.Devices.Treadmill = d
+		}
+	})
+}
+
+// Reconnect connects to the remembered treadmill or heart rate monitor
+// without a manual scan. Progress shows up in State like any other connect.
+func (a *App) Reconnect(kind string) error {
+	d := a.Store.Get().Devices
+	switch {
+	case kind == "treadmill" && d.Treadmill.Name != "":
+		a.connectTreadmill(d.Treadmill.Address, d.Treadmill.Name, true)
+	case kind == "hrm" && d.HRM.Name != "":
+		a.connectHRM(d.HRM.Address, d.HRM.Name, true)
+	default:
+		return errors.New("there is no remembered device to reconnect to")
+	}
+	return nil
+}
+
+// Forget drops the remembered device of the given kind.
+func (a *App) Forget(kind string) error {
+	err := a.Store.Update(func(c *config.Config) {
+		if kind == "hrm" {
+			c.Devices.HRM = config.SavedDevice{}
+		} else {
+			c.Devices.Treadmill = config.SavedDevice{}
+		}
+	})
+	a.Notify()
+	return err
+}
+
+// SetAutoReconnect chooses whether remembered devices connect at start-up.
+func (a *App) SetAutoReconnect(on bool) error {
+	err := a.Store.Update(func(c *config.Config) { c.Devices.AutoReconnect = on })
+	a.Notify()
+	return err
 }
 
 // Scan looks for treadmills ("treadmill") or heart rate monitors ("hrm").
@@ -428,9 +506,37 @@ func (a *App) Scan(kind string) error {
 	return nil
 }
 
-// ResetSession zeroes the distance and time counters.
+// ResetSession zeroes this session's distance and time. The lifetime total
+// is not affected.
 func (a *App) ResetSession() {
 	a.update(func(st *State) { st.DistanceM, st.MovingSec = 0, 0 })
+}
+
+// ResetTotal zeroes the lifetime distance.
+func (a *App) ResetTotal() {
+	a.update(func(st *State) { st.TotalDistanceM = 0 })
+	a.saveTotal()
+}
+
+// saveTotal writes the lifetime distance to disk if it has changed.
+func (a *App) saveTotal() {
+	a.mu.Lock()
+	total := a.st.TotalDistanceM
+	a.mu.Unlock()
+	if total == a.Store.Get().TotalDistanceM {
+		return
+	}
+	if err := a.Store.Update(func(c *config.Config) { c.TotalDistanceM = total }); err != nil {
+		diag.Printf("total distance: could not save: %v", err)
+	}
+}
+
+// totalLoop saves the lifetime distance every half minute, so a crash loses
+// at most that much walking.
+func (a *App) totalLoop() {
+	for range time.Tick(30 * time.Second) {
+		a.saveTotal()
+	}
 }
 
 // CreateReward creates the reward for an action on a platform and remembers

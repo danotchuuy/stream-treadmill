@@ -25,8 +25,13 @@ function DeviceCard(props: TabProps & { kind: "treadmill" | "hrm"; title: string
       <div className="row">
         {device.status === "disconnected" ? (
           <>
+            {device.remembered && (
+              <button className="primary" onClick={() => run(() => api("POST", "/api/devices/reconnect", { kind }))}>
+                Reconnect to {device.remembered}
+              </button>
+            )}
             <button
-              className="primary"
+              className={device.remembered ? undefined : "primary"}
               disabled={scan.running}
               onClick={() => run(() => api("POST", "/api/devices/scan", { kind }))}
             >
@@ -35,6 +40,11 @@ function DeviceCard(props: TabProps & { kind: "treadmill" | "hrm"; title: string
             {kind === "treadmill" && (
               <button onClick={() => run(() => api("POST", "/api/devices/connect", { kind: "simulator" }))}>
                 Use simulated treadmill
+              </button>
+            )}
+            {device.remembered && (
+              <button className="link" onClick={() => run(() => api("POST", "/api/devices/forget", { kind }))}>
+                Forget {device.remembered}
               </button>
             )}
           </>
@@ -106,6 +116,19 @@ export function DevicesTab(props: TabProps) {
         device={props.state.hrm}
         help="Put the strap or watch into broadcast mode and make sure no other app is connected to it. Phone apps that relay a watch must be open on screen while you scan and connect."
       />
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={props.state.autoReconnect}
+          onChange={(e) => props.run(() => api("POST", "/api/devices/auto-reconnect", { enabled: e.target.checked }))}
+        />
+        Reconnect to the remembered devices when the app starts
+      </label>
+      <p className="hint">
+        The app remembers the last treadmill and heart rate monitor it connected to. Reconnecting looks for the device
+        by name, so it still works after a phone has changed its Bluetooth address; the device has to be on and
+        broadcasting. Connecting never moves the belt.
+      </p>
       <p className="hint">
         Without a separate monitor, heart rate comes from the treadmill when it reports one (hand grips or a paired strap).
       </p>

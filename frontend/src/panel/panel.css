@@ -385,3 +385,44 @@ button.stop {
   color: #fff;
   font-weight: 600;
 }
+
+.preview {
+  overflow: auto;
+  padding: 12px;
+  border-radius: 10px;
+  background-color: #cfd6e4;
+  background-image:
+    linear-gradient(45deg, #b5bdcd 25%, transparent 25%, transparent 75%, #b5bdcd 75%),
+    linear-gradient(45deg, #b5bdcd 25%, transparent 25%, transparent 75%, #b5bdcd 75%);
+  background-size: 24px 24px;
+  background-position: 0 0, 12px 12px;
+}
+
+.preview.dark {
+  background-color: #2a3550;
+  background-image: linear-gradient(135deg, #2a3550, #4a3b6e 55%, #1d4a5a);
+  background-size: auto;
+}
+
+.field.slider {
+  min-width: 190px;
+  flex: 1;
+}
+
+.field.slider strong {
+  color: var(--text);
+}
+
+input[type="color"] {
+  width: 64px;
+  height: 34px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  cursor: pointer;
+}
+
+.diag.css {
+  height: 120px;
+}

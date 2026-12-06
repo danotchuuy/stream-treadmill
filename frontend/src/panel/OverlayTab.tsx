@@ -1,0 +1,199 @@
+import { useEffect, useState } from "react";
+import { api, Config, OverlayOptions } from "../api";
+import { OverlayView } from "../overlay/OverlayView";
+import { Card, TabProps } from "./shared";
+
+/** Must match DefaultOverlay in internal/config/config.go, toggles aside. */
+const defaultStyle = {
+  layout: "row",
+  fontFamily: "Segoe UI",
+  scale: 1,
+  textColor: "#ffffff",
+  labelColor: "#a9b4c7",
+  backgroundColor: "#0e1016",
+  backgroundOpacity: 0.78,
+  cornerRadius: 14,
+  gap: 12,
+  showLabels: true,
+  customCss: "",
+} satisfies Partial<OverlayOptions>;
+
+const fonts = ["Segoe UI", "Arial", "Bahnschrift", "Consolas", "Georgia", "Impact", "Tahoma", "Trebuchet MS", "Verdana"];
+
+const toggles: [keyof OverlayOptions, string][] = [
+  ["showSpeed", "Speed"],
+  ["showDistance", "Session distance"],
+  ["showIncline", "Incline"],
+  ["showHeartRate", "Heart rate"],
+  ["showTime", "Moving time"],
+  ["showTotal", "Total distance"],
+];
+
+function Slider(props: { label: string; value: number; min: number; max: number; step: number; show: string; onChange: (v: number) => void }) {
+  return (
+    <label className="field slider">
+      <span>
+        {props.label} <strong>{props.show}</strong>
+      </span>
+      <input
+        type="range"
+        min={props.min}
+        max={props.max}
+        step={props.step}
+        value={props.value}
+        onChange={(e) => props.onChange(parseFloat(e.target.value))}
+      />
+    </label>
+  );
+}
+
+function Color(props: { label: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <label className="field">
+      {props.label}
+      <input type="color" value={props.value} onChange={(e) => props.onChange(e.target.value)} />
+    </label>
+  );
+}
+
+export function OverlayTab({ state, config, setConfig, run }: TabProps) {
+  const [draft, setDraft] = useState(config.overlay);
+  const [copied, setCopied] = useState(false);
+  const [dark, setDark] = useState(true);
+  useEffect(() => setDraft(config.overlay), [config.overlay]);
+  const dirty = JSON.stringify(draft) !== JSON.stringify(config.overlay);
+  const set = (p: Partial<OverlayOptions>) => setDraft({ ...draft, ...p });
+  const save = () => run(async () => setConfig(await api<Config>("PUT", "/api/config", { ...config, overlay: draft })));
+  const customFont = !fonts.includes(draft.fontFamily);
+
+  return (
+    <>
+      <Card
+        title="Preview"
+        aside={
+          <label className="check">
+            <input type="checkbox" checked={dark} onChange={(e) => setDark(e.target.checked)} />
+            Dark backdrop
+          </label>
+        }
+      >
+        <div className={dark ? "preview dark" : "preview"}>
+          <OverlayView state={state} options={draft} />
+        </div>
+        <p className="hint">
+          Live data, your unsaved changes. The backdrop stands in for your stream; the real overlay is transparent.
+          OBS updates as soon as you save.
+        </p>
+      </Card>
+
+      <Card title="What to show">
+        <div className="row">
+          {toggles.map(([key, label]) => (
+            <label key={key} className="check">
+              <input type="checkbox" checked={draft[key] as boolean} onChange={(e) => set({ [key]: e.target.checked })} />
+              {label}
+            </label>
+          ))}
+        </div>
+        <div className="row">
+          <label className="check">
+            <input type="checkbox" checked={draft.showLabels} onChange={(e) => set({ showLabels: e.target.checked })} />
+            Show the captions (“Speed”, “Incline”…)
+          </label>
+        </div>
+      </Card>
+
+      <Card
+        title="Style"
+        aside={<button onClick={() => set(defaultStyle)}>Reset style to defaults</button>}
+      >
+        <div className="row">
+          {(["row", "column"] as const).map((l) => (
+            <label key={l} className="check">
+              <input type="radio" name="layout" checked={draft.layout === l} onChange={() => set({ layout: l })} />
+              {l === "row" ? "Side by side" : "Stacked"}
+            </label>
+          ))}
+          <label className="field">
+            Font
+            <select
+              value={customFont ? "" : draft.fontFamily}
+              onChange={(e) => set({ fontFamily: e.target.value || "My font" })}
+            >
+              {fonts.map((f) => (
+                <option key={f} value={f}>
+                  {f}
+                </option>
+              ))}
+              <option value="">Other…</option>
+            </select>
+          </label>
+          {customFont && (
+            <label className="field">
+              Font name (must be installed on this PC)
+              <input type="text" value={draft.fontFamily} maxLength={100} onChange={(e) => set({ fontFamily: e.target.value })} />
+            </label>
+          )}
+        </div>
+        <div className="row">
+          <Color label="Numbers" value={draft.textColor} onChange={(v) => set({ textColor: v })} />
+          <Color label="Captions and units" value={draft.labelColor} onChange={(v) => set({ labelColor: v })} />
+          <Color label="Background" value={draft.backgroundColor} onChange={(v) => set({ backgroundColor: v })} />
+        </div>
+        <div className="row">
+          <Slider label="Size" min={0.5} max={3} step={0.05} value={draft.scale} show={`${Math.round(draft.scale * 100)}%`} onChange={(v) => set({ scale: v })} />
+          <Slider label="Background opacity" min={0} max={1} step={0.01} value={draft.backgroundOpacity} show={`${Math.round(draft.backgroundOpacity * 100)}%`} onChange={(v) => set({ backgroundOpacity: v })} />
+          <Slider label="Rounded corners" min={0} max={60} step={1} value={draft.cornerRadius} show={`${draft.cornerRadius}`} onChange={(v) => set({ cornerRadius: v })} />
+          <Slider label="Spacing" min={0} max={60} step={1} value={draft.gap} show={`${draft.gap}`} onChange={(v) => set({ gap: v })} />
+        </div>
+      </Card>
+
+      <Card title="Custom CSS (optional)">
+        <p className="hint">
+          For anything the controls don’t cover. The elements are <code>.overlay</code>, <code>.stat</code>,{" "}
+          <code>.label</code>, <code>.value</code> and <code>.unit</code>. Example:{" "}
+          <code>{".overlay .value { text-shadow: 0 2px 6px #000; }"}</code>
+        </p>
+        <textarea
+          className="diag css"
+          spellCheck={false}
+          value={draft.customCss}
+          maxLength={20000}
+          onChange={(e) => set({ customCss: e.target.value })}
+        />
+      </Card>
+
+      <Card title="Add it to OBS">
+        <p className="hint">
+          Add a Browser source with this URL and make it large enough for the preview above. Adding{" "}
+          <code>?layout=column</code> or <code>?layout=row</code> to the URL overrides the layout for that one source.
+          Stream Treadmill must be running for the overlay to update.
+        </p>
+        <div className="row">
+          <input type="text" readOnly className="grow" value={config.overlayUrl} onFocus={(e) => e.target.select()} />
+          <button
+            onClick={() =>
+              navigator.clipboard.writeText(config.overlayUrl).then(() => {
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              })
+            }
+          >
+            {copied ? "Copied" : "Copy URL"}
+          </button>
+        </div>
+      </Card>
+
+      <div className="row sticky">
+        <span className="grow" />
+        {dirty && <span className="muted">Unsaved changes</span>}
+        <button disabled={!dirty} onClick={() => setDraft(config.overlay)}>
+          Discard
+        </button>
+        <button className="primary" disabled={!dirty} onClick={save}>
+          Save overlay
+        </button>
+      </div>
+    </>
+  );
+}

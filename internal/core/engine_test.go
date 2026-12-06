@@ -242,3 +242,32 @@ func TestOnlyStartMovesAHaltedBelt(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTotalDistance(t *testing.T) {
+	a, _ := newTestApp(t, 3)
+	a.st.Treadmill = DeviceState{Status: "connected"}
+	gen := a.devGen
+	sample := func(m float64) { a.onSample(gen, treadmill.Sample{DistanceM: &m}) }
+	sample(100) // first reading only sets the baseline
+	sample(350)
+	a.ResetSession()
+	sample(400)
+	if s := a.Snapshot(); s.DistanceM != 50 || s.TotalDistanceM != 300 {
+		t.Fatalf("session %v, total %v; want 50 and 300", s.DistanceM, s.TotalDistanceM)
+	}
+	a.saveTotal()
+	if got := a.Store.Get().TotalDistanceM; got != 300 {
+		t.Fatalf("saved total %v", got)
+	}
+
+	// The simulator must not add to the lifetime total.
+	a.st.Treadmill.Simulated = true
+	sample(900)
+	if s := a.Snapshot(); s.TotalDistanceM != 300 || s.DistanceM != 550 {
+		t.Fatalf("simulated walking counted: %+v %v", s.TotalDistanceM, s.DistanceM)
+	}
+	a.ResetTotal()
+	if a.Snapshot().TotalDistanceM != 0 || a.Store.Get().TotalDistanceM != 0 {
+		t.Fatal("total not reset")
+	}
+}

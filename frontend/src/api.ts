@@ -7,6 +7,8 @@ export interface DeviceState {
   name: string;
   simulated: boolean;
   error: string;
+  /** Name of the last device of this kind, offered for reconnecting; "" if none. */
+  remembered: string;
 }
 
 export interface FoundDevice {
@@ -38,6 +40,19 @@ export interface OverlayOptions {
   showDistance: boolean;
   showIncline: boolean;
   showHeartRate: boolean;
+  showTotal: boolean;
+  showTime: boolean;
+  layout: "row" | "column";
+  fontFamily: string;
+  scale: number;
+  textColor: string;
+  labelColor: string;
+  backgroundColor: string;
+  backgroundOpacity: number;
+  cornerRadius: number;
+  gap: number;
+  showLabels: boolean;
+  customCss: string;
 }
 
 export interface LiveState {
@@ -46,9 +61,13 @@ export interface LiveState {
   speedKmh: number;
   inclinePct: number;
   distanceM: number;
+  /** Lifetime distance, kept across sessions. */
+  totalDistanceM: number;
   heartRate: number;
   movingSec: number;
   viewerControl: boolean;
+  /** Connect to the remembered devices when the app starts. */
+  autoReconnect: boolean;
   paused: boolean;
   scan: { kind: string; running: boolean; error: string; devices: FoundDevice[] };
   twitch: PlatformStatus;

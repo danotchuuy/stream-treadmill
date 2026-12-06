@@ -1,10 +1,21 @@
 import { useEffect, useState } from "react";
-import { api, fetchDiagnostics, UpdateStatus, Config, fromUserSpeed, Limits, OverlayOptions, speedUnit, toUserSpeed, Units } from "../api";
+import {
+  api,
+  fetchDiagnostics,
+  UpdateStatus,
+  Config,
+  distanceUnit,
+  fromUserSpeed,
+  Limits,
+  speedUnit,
+  toUserDistance,
+  toUserSpeed,
+  Units,
+} from "../api";
 import { Card, Num, TabProps } from "./shared";
 
-export function SettingsTab({ config, setConfig, run, update, setUpdate }: TabProps) {
+export function SettingsTab({ state, config, setConfig, run, update, setUpdate }: TabProps) {
   const [draft, setDraft] = useState(config);
-  const [copied, setCopied] = useState(false);
   const [diag, setDiag] = useState("");
   const [diagCopied, setDiagCopied] = useState(false);
   const loadDiag = () => run(async () => setDiag(await fetchDiagnostics()));
@@ -20,17 +31,11 @@ export function SettingsTab({ config, setConfig, run, update, setUpdate }: TabPr
   const dirty = JSON.stringify(draft) !== JSON.stringify(config);
   const u = draft.units;
   const limit = (p: Partial<Limits>) => setDraft({ ...draft, limits: { ...draft.limits, ...p } });
-  const overlay = (p: Partial<OverlayOptions>) => setDraft({ ...draft, overlay: { ...draft.overlay, ...p } });
-  // Actions are edited on their own tab; never overwrite them from here.
+  // Actions and the overlay are edited on their own tabs; never overwrite them from here.
   const save = () =>
-    run(async () => setConfig(await api<Config>("PUT", "/api/config", { ...draft, actions: config.actions })));
-
-  const overlayToggles: [keyof OverlayOptions, string][] = [
-    ["showSpeed", "Speed"],
-    ["showDistance", "Distance"],
-    ["showIncline", "Incline"],
-    ["showHeartRate", "Heart rate"],
-  ];
+    run(async () =>
+      setConfig(await api<Config>("PUT", "/api/config", { ...draft, actions: config.actions, overlay: config.overlay })),
+    );
 
   return (
     <>
@@ -74,31 +79,25 @@ export function SettingsTab({ config, setConfig, run, update, setUpdate }: TabPr
         </div>
       </Card>
 
-      <Card title="OBS overlay">
+      <Card title="Lifetime distance">
+        <p className="status">
+          Total walked: {toUserDistance(state.totalDistanceM, config.units).toFixed(2)} {distanceUnit(config.units)}
+        </p>
         <p className="hint">
-          In OBS, add a Browser source with this URL (suggested size 840 × 120). Add <code>?layout=column</code> to stack
-          the stats vertically. Stream Treadmill must be running for the overlay to update.
+          Adds up across sessions on real treadmills (the simulator doesn’t count). “Reset distance and time” on the
+          Dashboard only clears the current session.
         </p>
         <div className="row">
-          <input type="text" readOnly className="grow" value={config.overlayUrl} onFocus={(e) => e.target.select()} />
           <button
-            onClick={() =>
-              navigator.clipboard.writeText(config.overlayUrl).then(() => {
-                setCopied(true);
-                setTimeout(() => setCopied(false), 1500);
-              })
-            }
+            className="danger"
+            onClick={() => {
+              if (window.confirm("Reset the lifetime distance to zero? This cannot be undone.")) {
+                run(() => api("POST", "/api/total/reset"));
+              }
+            }}
           >
-            {copied ? "Copied" : "Copy URL"}
+            Reset lifetime distance
           </button>
-        </div>
-        <div className="row">
-          {overlayToggles.map(([key, label]) => (
-            <label key={key} className="check">
-              <input type="checkbox" checked={draft.overlay[key]} onChange={(e) => overlay({ [key]: e.target.checked })} />
-              {label}
-            </label>
-          ))}
         </div>
       </Card>
 

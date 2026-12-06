@@ -26,17 +26,43 @@ export function Dashboard({ state, run }: TabProps) {
       <div className="tiles">
         <Tile label="Speed" value={toUserSpeed(state.speedKmh, u).toFixed(1)} unit={speedUnit(u)} />
         <Tile label="Incline" value={state.inclinePct.toFixed(1)} unit="%" />
-        <Tile label="Distance" value={toUserDistance(state.distanceM, u).toFixed(2)} unit={distanceUnit(u)} />
+        <Tile label="Session distance" value={toUserDistance(state.distanceM, u).toFixed(2)} unit={distanceUnit(u)} />
         <Tile label="Heart rate" value={state.heartRate > 0 ? String(state.heartRate) : "–"} unit="bpm" />
         <Tile label="Moving time" value={formatDuration(state.movingSec)} />
+        <Tile label="Total distance" value={toUserDistance(state.totalDistanceM, u).toFixed(1)} unit={distanceUnit(u)} />
       </div>
 
-      {!connected && <p className="hint">No treadmill connected. Connect one on the Devices tab.</p>}
+      {(!connected || state.hrm.status === "disconnected") && (
+        <div className="row">
+          {state.treadmill.status === "disconnected" &&
+            (state.treadmill.remembered ? (
+              <button
+                className="primary"
+                onClick={() => run(() => api("POST", "/api/devices/reconnect", { kind: "treadmill" }))}
+              >
+                Reconnect treadmill ({state.treadmill.remembered})
+              </button>
+            ) : (
+              <span className="hint">No treadmill connected. Connect one on the Devices tab.</span>
+            ))}
+          {state.treadmill.status === "connecting" && <span className="hint">Connecting to the treadmill…</span>}
+          {state.hrm.status === "disconnected" && state.hrm.remembered && (
+            <button onClick={() => run(() => api("POST", "/api/devices/reconnect", { kind: "hrm" }))}>
+              Reconnect heart rate ({state.hrm.remembered})
+            </button>
+          )}
+          {state.hrm.status === "connecting" && <span className="hint">Connecting to the heart rate monitor…</span>}
+        </div>
+      )}
+      {state.treadmill.error && state.treadmill.status === "disconnected" && (
+        <p className="bad-text">Treadmill: {state.treadmill.error}</p>
+      )}
+      {state.hrm.error && state.hrm.status === "disconnected" && <p className="bad-text">Heart rate: {state.hrm.error}</p>}
 
       <Card
         title="Manual control"
         aside={
-          <button onClick={() => run(() => api("POST", "/api/session/reset"))}>Reset distance and time</button>
+          <button onClick={() => run(() => api("POST", "/api/session/reset"))}>Reset session distance and time</button>
         }
       >
         <div className="row">
