@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
+	"github.com/danotchuuy/stream-treadmill/internal/history"
 )
 
 func TestGuardAndRoutes(t *testing.T) {
@@ -83,6 +85,70 @@ func TestGuardAndRoutes(t *testing.T) {
 		if bad == cfg || do("PUT", "/api/config", bad, json).Code != 400 {
 			t.Errorf("an invalid setting was accepted: %.80s", bad)
 		}
+	}
+
+	for _, bad := range []string{
+		strings.Replace(cfg, `"alertSound":"off"`, `"alertSound":"loud"`, 1),
+		strings.Replace(cfg, `"hotkeys":{}`, `"hotkeys":{"stop":"S"}`, 1),
+		strings.Replace(cfg, `"hotkeys":{}`, `"hotkeys":{"explode":"Ctrl+Alt+S"}`, 1),
+		strings.Replace(cfg, `"rounds":4`, `"rounds":-1`, 1),
+		strings.Replace(cfg, `"durationSec":180`, `"durationSec":1`, 1),
+	} {
+		if bad == cfg || do("PUT", "/api/config", bad, json).Code != 400 {
+			t.Errorf("an invalid setting was accepted: %.80s", bad)
+		}
+	}
+	withKey := strings.Replace(cfg, `"hotkeys":{}`, `"hotkeys":{"stop":"Ctrl+Alt+S"}`, 1)
+	if do("PUT", "/api/config", withKey, json).Code != 200 || store.Get().Hotkeys["stop"] != "Ctrl+Alt+S" {
+		t.Error("a valid hotkey was not saved")
+	}
+
+	// A backup carries settings and history but no credentials, and restores.
+	_ = store.Update(func(c *config.Config) {
+		c.Kick.ClientSecret, c.Twitch.AccessToken, c.Twitch.ClientID = "s3cret", "t0ken", "public-id"
+		c.Units = "metric"
+	})
+	sess := history.Session{ID: 42, Start: time.Unix(1700000000, 0), End: time.Unix(1700003600, 0), DistanceM: 5000, MovingSec: 3600, AvgHeartRate: 120, MaxHeartRate: 140}
+	_ = s.App.History.Upsert(sess)
+	_ = s.App.History.SaveSeries(42, []history.Point{{T: 1700000000, DistanceM: 10, SpeedKmh: 5, HeartRate: 118}})
+	s.App.RestoreTotal(12345)
+	backup := do("GET", "/api/backup", "", nil).Body.String()
+	if strings.Contains(backup, "s3cret") || strings.Contains(backup, "t0ken") || !strings.Contains(backup, "public-id") {
+		t.Fatal("backup must hold the application ID but no secrets")
+	}
+	_ = store.Update(func(c *config.Config) { c.Units, c.Hotkeys = "imperial", nil })
+	_ = s.App.History.Delete(42)
+	s.App.RestoreTotal(0)
+	if w := do("POST", "/api/restore", backup, json); w.Code != 200 {
+		t.Fatalf("restore: %d %s", w.Code, w.Body)
+	}
+	got := store.Get()
+	if got.Units != "metric" || got.Hotkeys["stop"] != "Ctrl+Alt+S" || got.TotalDistanceM != 12345 || got.Twitch.AccessToken != "t0ken" || got.Kick.ClientSecret != "s3cret" {
+		t.Errorf("restore lost settings or sign-ins: %+v", got)
+	}
+	if x, ok := s.App.History.Get(42); !ok || x.DistanceM != 5000 || len(s.App.History.Series(42)) != 1 {
+		t.Error("restore did not bring the session back")
+	}
+	if do("POST", "/api/restore", `{"app":"something-else","version":1}`, json).Code != 400 {
+		t.Error("a foreign file was accepted as a backup")
+	}
+	tcx := do("GET", "/api/history/42/activity.tcx", "", nil)
+	if tcx.Code != 200 || !strings.Contains(tcx.Body.String(), "<DistanceMeters>5000.0</DistanceMeters>") || !strings.Contains(tcx.Body.String(), "<Value>118</Value>") {
+		t.Errorf("activity file: %d %s", tcx.Code, tcx.Body)
+	}
+	if do("GET", "/api/history/42/series", "", nil).Code != 200 || do("GET", "/api/history/7/series", "", nil).Code != 400 {
+		t.Error("series endpoint")
+	}
+	for _, path := range []string{"/api/program/stop", "/api/devices/retry"} {
+		if got := do("POST", path, `{"enabled":true}`, json).Code; got != 200 {
+			t.Errorf("%s: got %d", path, got)
+		}
+	}
+	if do("POST", "/api/program/start", `{"id":"intervals"}`, json).Code != 400 { // no treadmill
+		t.Error("a program started without a treadmill")
+	}
+	if do("GET", "/api/hotkeys", "", nil).Code != 200 {
+		t.Error("hotkeys endpoint")
 	}
 
 	// Credentials never leave through the config endpoint.

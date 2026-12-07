@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, Config, distanceUnit, fromUserDistance, OverlayOptions, toUserDistance } from "../api";
+import { AlertSound, api, Config, distanceUnit, fromUserDistance, OverlayOptions, toUserDistance } from "../api";
 import { OverlayView } from "../overlay/OverlayView";
+import { alertSounds, playAlert } from "../sound";
 import { Card, Num, TabProps } from "./shared";
 
 /** Must match DefaultOverlay in internal/config/config.go, toggles aside. */
@@ -113,10 +114,39 @@ export function OverlayTab({ state, config, setConfig, run }: TabProps) {
             <input type="checkbox" checked={draft.showAlerts} onChange={(e) => set({ showAlerts: e.target.checked })} />
             Announce viewer actions (who, what, and a countdown for timed ones)
           </label>
+          <label className="field">
+            Alert sound
+            <select value={draft.alertSound} onChange={(e) => set({ alertSound: e.target.value as AlertSound })}>
+              {alertSounds.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <Slider label="Volume" min={0} max={1} step={0.05} value={draft.alertVolume} show={`${Math.round(draft.alertVolume * 100)}%`} onChange={(v) => set({ alertVolume: v })} />
+          <button disabled={draft.alertSound === "off"} onClick={() => playAlert(draft.alertSound, draft.alertVolume, true)}>
+            Play “harder”
+          </button>
+          <button disabled={draft.alertSound === "off"} onClick={() => playAlert(draft.alertSound, draft.alertVolume, false)}>
+            Play “easier”
+          </button>
+        </div>
+        <div className="row">
+          <label className="check">
+            <input type="checkbox" checked={draft.showProgram} onChange={(e) => set({ showProgram: e.target.checked })} />
+            Show the running program and its countdown
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={draft.showLeaderboard} onChange={(e) => set({ showLeaderboard: e.target.checked })} />
+            Show the top viewers (most actions this session)
+          </label>
         </div>
         <p className="hint">
           Heart rate zones come from your maximum heart rate in Settings. To see an alert here, press “Test now” on
-          an action with the simulator connected.
+          an action with the simulator connected. The alert sound plays in OBS through the browser source (tick
+          “Control audio via OBS” on the source to mix or monitor it); the preview here stays silent. Settings has
+          a separate option to play it in this app for you.
         </p>
       </Card>
 

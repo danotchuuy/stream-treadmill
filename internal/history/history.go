@@ -5,11 +5,13 @@ package history
 import (
 	"encoding/csv"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -101,6 +103,9 @@ func (s *Store) Delete(id int64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.sessions = slices.DeleteFunc(s.sessions, func(o Session) bool { return o.ID == id })
+	if s.path != "" {
+		_ = os.Remove(s.seriesPath(id))
+	}
 	return s.saveLocked()
 }
 
@@ -146,4 +151,98 @@ func (s *Store) WriteCSV(w io.Writer) error {
 	}
 	cw.Flush()
 	return cw.Error()
+}
+
+// Get returns one session.
+func (s *Store) Get(id int64) (Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.sessions, func(o Session) bool { return o.ID == id })
+	if i < 0 {
+		return Session{}, false
+	}
+	return s.sessions[i], true
+}
+
+// Point is one reading within a session, taken every quarter minute of
+// walking. The short JSON names keep the files small.
+type Point struct {
+	T          int64   `json:"t"` // Unix seconds
+	DistanceM  float64 `json:"d"` // since the session began
+	SpeedKmh   float64 `json:"s"`
+	InclinePct float64 `json:"i"`
+	HeartRate  int     `json:"h"` // 0: none
+}
+
+// Each session's readings live in their own file, so the main history file
+// stays small however long the sessions are.
+func (s *Store) seriesPath(id int64) string {
+	return filepath.Join(filepath.Dir(s.path), "sessions", fmt.Sprintf("%d.json", id))
+}
+
+// SaveSeries stores a session's readings, replacing any saved before.
+func (s *Store) SaveSeries(id int64, points []Point) error {
+	if s.path == "" || len(points) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	path := s.seriesPath(id)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+	b, err := json.Marshal(points)
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(path+".tmp", b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(path+".tmp", path)
+}
+
+// Series returns a session's readings; empty when none were kept.
+func (s *Store) Series(id int64) []Point {
+	points := []Point{}
+	if s.path == "" {
+		return points
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if b, err := os.ReadFile(s.seriesPath(id)); err == nil {
+		_ = json.Unmarshal(b, &points)
+	}
+	return points
+}
+
+// WriteTCX writes a session as a Training Center XML activity, which Strava,
+// Garmin Connect and most training sites accept as an upload.
+func WriteTCX(w io.Writer, x Session, points []Point) error {
+	stamp := func(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05Z") }
+	var b strings.Builder
+	b.WriteString(xml.Header)
+	b.WriteString(`<TrainingCenterDatabase xmlns="http://www.garmin.com/xmlschemas/TrainingCenterDatabase/v2" xmlns:ns3="http://www.garmin.com/xmlschemas/ActivityExtension/v2">` + "\n")
+	// TCX knows only Running, Biking and Other; a walk is filed as Running
+	// so that sites treat it as a foot activity with a pace.
+	fmt.Fprintf(&b, " <Activities>\n  <Activity Sport=\"Running\">\n   <Id>%s</Id>\n", stamp(x.Start))
+	fmt.Fprintf(&b, "   <Lap StartTime=\"%s\">\n", stamp(x.Start))
+	fmt.Fprintf(&b, "    <TotalTimeSeconds>%.0f</TotalTimeSeconds>\n    <DistanceMeters>%.1f</DistanceMeters>\n", x.MovingSec, x.DistanceM)
+	fmt.Fprintf(&b, "    <Calories>%.0f</Calories>\n", x.CaloriesKcal)
+	if x.AvgHeartRate > 0 {
+		fmt.Fprintf(&b, "    <AverageHeartRateBpm><Value>%d</Value></AverageHeartRateBpm>\n", x.AvgHeartRate)
+		fmt.Fprintf(&b, "    <MaximumHeartRateBpm><Value>%d</Value></MaximumHeartRateBpm>\n", x.MaxHeartRate)
+	}
+	b.WriteString("    <Intensity>Active</Intensity>\n    <TriggerMethod>Manual</TriggerMethod>\n    <Track>\n")
+	for _, p := range points {
+		fmt.Fprintf(&b, "     <Trackpoint><Time>%s</Time><DistanceMeters>%.1f</DistanceMeters>", stamp(time.Unix(p.T, 0)), p.DistanceM)
+		if p.HeartRate > 0 {
+			fmt.Fprintf(&b, "<HeartRateBpm><Value>%d</Value></HeartRateBpm>", p.HeartRate)
+		}
+		fmt.Fprintf(&b, "<Extensions><ns3:TPX><ns3:Speed>%.3f</ns3:Speed></ns3:TPX></Extensions></Trackpoint>\n", p.SpeedKmh/3.6)
+	}
+	b.WriteString("    </Track>\n   </Lap>\n")
+	b.WriteString("   <Notes>Treadmill session recorded by Stream Treadmill</Notes>\n")
+	b.WriteString("  </Activity>\n </Activities>\n</TrainingCenterDatabase>\n")
+	_, err := io.WriteString(w, b.String())
+	return err
 }

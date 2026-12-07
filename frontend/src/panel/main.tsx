@@ -7,10 +7,12 @@ import { DevicesTab } from "./DevicesTab";
 import { HistoryTab } from "./HistoryTab";
 import { OverlayTab } from "./OverlayTab";
 import { PlatformsTab } from "./PlatformsTab";
+import { ProgramsTab } from "./ProgramsTab";
+import { useAlertSound } from "../sound";
 import { SettingsTab } from "./SettingsTab";
 import "./panel.css";
 
-const tabs = ["Dashboard", "Devices", "Actions", "Platforms", "Overlay", "History", "Settings"] as const;
+const tabs = ["Dashboard", "Devices", "Actions", "Programs", "Platforms", "Overlay", "History", "Settings"] as const;
 type Tab = (typeof tabs)[number];
 
 /** Runs a request and reports failure in the banner; resolves true on success. */
@@ -37,6 +39,14 @@ function App() {
   useEffect(() => {
     run(async () => setConfig(await api<Config>("GET", "/api/config")));
   }, [run]);
+
+  // The alert sound for the person on the treadmill; the overlay has its own.
+  const chosen = config?.overlay.alertSound ?? "off";
+  useAlertSound(
+    state?.alerts ?? [],
+    config?.appSound ? (chosen === "off" ? "chime" : chosen) : "off",
+    config?.overlay.alertVolume ?? 0.6,
+  );
 
   if (!state || !config) {
     return <div className="loading">{error || "Starting…"}</div>;
@@ -96,6 +106,7 @@ function App() {
         {tab === "Dashboard" && <Dashboard {...props} />}
         {tab === "Devices" && <DevicesTab {...props} />}
         {tab === "Actions" && <ActionsTab {...props} />}
+        {tab === "Programs" && <ProgramsTab {...props} />}
         {tab === "Platforms" && <PlatformsTab {...props} />}
         {tab === "Overlay" && <OverlayTab {...props} />}
         {tab === "History" && <HistoryTab {...props} />}

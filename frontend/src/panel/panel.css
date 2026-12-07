@@ -482,3 +482,93 @@ input[type="color"] {
 .history .tag {
   margin-left: 8px;
 }
+
+/* Charts (History tab). */
+.chart {
+  margin: 6px 0 0;
+}
+
+.chart figcaption {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.chart svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  touch-action: none;
+}
+
+.chart .grid {
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.chart .tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.chart .crosshair {
+  stroke: var(--muted);
+  stroke-width: 1;
+}
+
+/* The ring in the surface colour keeps the dot legible on its line. */
+.chart .marker {
+  stroke: var(--panel);
+  stroke-width: 2;
+}
+
+.readout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  min-height: 21px;
+  margin: 4px 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.readout .key {
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-right: 6px;
+  border-radius: 2px;
+  vertical-align: middle;
+}
+
+.history td.actions {
+  white-space: nowrap;
+  text-align: right;
+}
+
+.history tr.detail td {
+  border-top: 0;
+  padding-bottom: 14px;
+}
+
+.steps th {
+  padding: 6px 10px 6px 0;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.steps td {
+  vertical-align: middle;
+}
+
+.hotkeys {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 10px;
+  margin: 10px 0;
+}
+
+.hotkeys input {
+  width: 100%;
+}

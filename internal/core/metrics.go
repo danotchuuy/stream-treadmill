@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
@@ -143,6 +144,26 @@ type sessionStats struct {
 	maxHR         int
 	simulated     bool
 	savedDistance float64
+	// series is a reading every seriesGap of moving time, for the charts
+	// and the activity file export.
+	series    []history.Point
+	lastPoint time.Time
+}
+
+const (
+	seriesGap = 15 * time.Second
+	seriesMax = 6000 // a day and a bit of walking
+)
+
+func (s *sessionStats) recordLocked(now time.Time, st *State) {
+	if now.Sub(s.lastPoint) < seriesGap || len(s.series) >= seriesMax {
+		return
+	}
+	s.lastPoint = now
+	s.series = append(s.series, history.Point{
+		T: now.Unix(), DistanceM: math.Round(st.DistanceM*10) / 10, SpeedKmh: st.SpeedKmh,
+		InclinePct: st.InclinePct, HeartRate: st.HeartRate,
+	})
 }
 
 func (s *sessionStats) addLocked(now time.Time, dt float64, bpm int, simulated bool) {
@@ -177,11 +198,15 @@ func (a *App) saveSession() {
 	}
 	skip := s.start.IsZero() || rec.DistanceM < minSessionM || rec.DistanceM == s.savedDistance
 	a.sess.savedDistance = rec.DistanceM
+	series := slices.Clone(s.series)
 	a.mu.Unlock()
 	if skip || a.History == nil {
 		return
 	}
 	if err := a.History.Upsert(rec); err != nil {
 		diag.Printf("history: could not save: %v", err)
+	}
+	if err := a.History.SaveSeries(rec.ID, series); err != nil {
+		diag.Printf("history: could not save the session's readings: %v", err)
 	}
 }

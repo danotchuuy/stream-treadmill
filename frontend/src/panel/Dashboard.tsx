@@ -85,19 +85,39 @@ export function Dashboard({ state, config, run }: TabProps) {
             ) : (
               <span className="hint">No treadmill connected. Connect one on the Devices tab.</span>
             ))}
-          {state.treadmill.status === "connecting" && <span className="hint">Connecting to the treadmill…</span>}
+          {state.treadmill.status === "connecting" && (
+            <span className="hint">
+              {state.treadmill.retry > 0
+                ? `Treadmill connection lost. Reconnecting (attempt ${state.treadmill.retry})…`
+                : "Connecting to the treadmill…"}
+            </span>
+          )}
           {state.hrm.status === "disconnected" && state.hrm.remembered && (
             <button onClick={() => run(() => api("POST", "/api/devices/reconnect", { kind: "hrm" }))}>
               Reconnect heart rate ({state.hrm.remembered})
             </button>
           )}
-          {state.hrm.status === "connecting" && <span className="hint">Connecting to the heart rate monitor…</span>}
+          {state.hrm.status === "connecting" && (
+            <span className="hint">
+              {state.hrm.retry > 0
+                ? `Heart rate connection lost. Reconnecting (attempt ${state.hrm.retry})…`
+                : "Connecting to the heart rate monitor…"}
+            </span>
+          )}
         </div>
       )}
       {state.treadmill.error && state.treadmill.status === "disconnected" && (
-        <p className="bad-text">Treadmill: {state.treadmill.error}</p>
+        <p className="bad-text">
+          Treadmill: {state.treadmill.error}
+          {state.treadmill.retry > 0 && ` Trying again shortly (attempt ${state.treadmill.retry}).`}
+        </p>
       )}
-      {state.hrm.error && state.hrm.status === "disconnected" && <p className="bad-text">Heart rate: {state.hrm.error}</p>}
+      {state.hrm.error && state.hrm.status === "disconnected" && (
+        <p className="bad-text">
+          Heart rate: {state.hrm.error}
+          {state.hrm.retry > 0 && ` Trying again shortly (attempt ${state.hrm.retry}).`}
+        </p>
+      )}
 
       <Card
         title="Manual control"
@@ -144,6 +164,51 @@ export function Dashboard({ state, config, run }: TabProps) {
           files the session under History and zeroes its distance, time, calories and climb.
         </p>
       </Card>
+
+      <Card title="Program">
+        {state.program ? (
+          <>
+            <p className="status">
+              <strong>{state.program.name}</strong> · step {state.program.step} of {state.program.steps}
+              {state.program.rounds !== 1 &&
+                `, round ${state.program.round}${state.program.rounds > 0 ? ` of ${state.program.rounds}` : ""}`}
+              {" · "}
+              {toUserSpeed(state.program.speedKmh, u).toFixed(1)} {speedUnit(u)}
+              {state.program.setIncline && ` at ${state.program.inclinePct.toFixed(1)} %`}
+              {" · "}
+              {state.program.waiting
+                ? "waiting for the belt (press Start)"
+                : `${formatDuration(Math.ceil(state.program.remainingSec))} left`}
+            </p>
+            <div className="row">
+              <button onClick={() => run(() => api("POST", "/api/program/skip"))}>Skip to next step</button>
+              <button onClick={() => run(() => api("POST", "/api/program/stop"))}>Stop program</button>
+            </div>
+          </>
+        ) : config.programs.length === 0 ? (
+          <p className="hint">Create a timed workout on the Programs tab.</p>
+        ) : (
+          <div className="row">
+            {config.programs.map((p) => (
+              <button
+                key={p.id}
+                disabled={!connected}
+                onClick={() => run(() => api("POST", "/api/program/start", { id: p.id }))}
+              >
+                Run “{p.name}”
+              </button>
+            ))}
+          </div>
+        )}
+      </Card>
+
+      {state.leaders.length > 0 && (
+        <Card title="Top viewers this session">
+          <p className="status">
+            {state.leaders.map((l, i) => `${i + 1}. ${l.user} (${l.count})`).join("   ")}
+          </p>
+        </Card>
+      )}
 
       <Card title="Activity">
         {state.log.length === 0 ? (

@@ -53,24 +53,32 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
    enabled, treadmill connected and not already at that limit), its cooldown is set on Twitch, and it is refunded
    automatically when an action is refused. All of them are hidden when the app closes. Rewards you create by hand
    also work if the title matches the action name, but are not refunded on Twitch. On Twitch each action can also
-   be set off by a cheer of at least so many bits, by so many gifted subs at once, or by any subscription. For bits
-   and gifts the action with the highest threshold the amount reaches is the one that runs. These follow the same
-   safety rules as rewards but cannot be refunded.
+   be set off by a cheer of at least so many bits, by so many gifted subs at once, by any subscription, by an
+   incoming raid of at least so many viewers, or by a hype train reaching a given level (once per train). For bits,
+   gifts and raids the action with the highest threshold the amount reaches is the one that runs. These follow the
+   same safety rules as rewards but cannot be refunded.
 5. **OBS:** add a Browser source pointing at `http://127.0.0.1:47821/overlay`. The Overlay tab chooses what it shows
    (speed, pace, session distance, incline, climb, heart rate, calories, moving time, lifetime distance) and how it
    looks (layout, font, size, colours, opacity, corners, spacing, plus optional custom CSS), with a live preview. It
    can also announce each viewer action with a countdown until a timed one is undone, show a progress bar towards a
-   distance goal, and colour the heart rate by zone. OBS updates when you save.
+   distance goal, colour the heart rate by zone, show the running program and a leaderboard of the viewers with the
+   most actions, and play a sound with each alert (rising when it gets harder, falling when easier). OBS updates
+   when you save.
 6. **Settings:** enter your weight (for the calorie estimate) and maximum heart rate (for the zones), and
-   optionally a heart rate limit, start with Windows, and keep running in the notification area.
-7. Turn **Viewer control** on when you are ready. It is off every time the app starts.
+   optionally a heart rate limit, start with Windows, keep running in the notification area, system-wide keyboard
+   shortcuts, and a sound in the app itself when a viewer action lands. "Backup" saves or restores everything except
+   the sign-ins as one file.
+7. **Programs** (optional): timed workouts made of steps with a duration and a speed (and optionally an incline),
+   run for a number of rounds. A program never starts the belt; its clock runs only while the belt moves, so Pause
+   pauses it and Stop ends it. Timed viewer rewards ride on top of the current step.
+8. Turn **Viewer control** on when you are ready. It is off every time the app starts.
 
 **Chat commands** (Twitch, off by default; Platforms tab): `!treadmill`, `!speed`, `!incline`, `!pace`, `!distance`
-(also `!miles`, `!km`), `!calories`, `!heartrate` (also `!hr`). Replies come from your own account, at most once
+(also `!miles`, `!km`), `!calories`, `!heartrate` (also `!hr`), `!top`. Replies come from your own account, at most once
 every ten seconds per command.
 
-A Twitch sign-in made before version 0.2.0 lacks the permissions for bits, subscriptions and chat. Rewards keep
-working; the Platforms tab says to disconnect and connect again to enable the rest.
+A Twitch sign-in made before version 0.3.0 lacks some permissions (bits, subscriptions and chat came in 0.2.0, hype
+trains in 0.3.0). Rewards keep working; the Platforms tab says to disconnect and connect again to enable the rest.
 
 ## Stream Deck plugin
 
@@ -128,6 +136,7 @@ Keep the treadmill's safety key attached. The physical controls always work alon
 | `internal/kick` | OAuth + PKCE sign-in and redemption polling |
 | `internal/history` | Past sessions (`history.json`) and the CSV export |
 | `internal/autostart` | Start with Windows (per-user Run registry key) |
+| `internal/hotkey` | System-wide keyboard shortcuts (Windows `RegisterHotKey`) |
 | `internal/server` | Local HTTP API, live state stream (SSE), static pages |
 | `frontend` | Control panel (`index.html`) and overlay (`overlay.html`) |
 | `streamdeck` | Stream Deck plugin (Node, Elgato SDK) |
@@ -150,7 +159,12 @@ Notes:
   treadmill does not count towards the total.
 - A session runs from the first step to "Reset session" or to the app closing. Sessions of 50 m or more are kept in
   `history.json` beside the config (saved every 30 seconds while walking) and listed on the History tab, which can
-  export them as CSV.
+  export them as CSV. A reading every 15 seconds of walking is kept per session in `sessions/<id>.json` for the
+  History tab's charts and for the per-session TCX activity file, which Strava and Garmin Connect accept as an
+  upload. There is no direct Strava upload: that would need a Strava API application of your own.
+- When a Bluetooth connection drops, the app reconnects by itself: after 2, 5, 10 and 15 seconds, then every 30,
+  for about twenty minutes. Disconnecting by hand, or the option on the Devices tab, stops it. Reconnecting never
+  moves the belt.
 - Calories use the treadmill's own count when it reports one. Otherwise, or when told to in Settings, they are
   estimated from speed, incline and body weight with the ACSM walking and running equations. Climb is distance
   times incline, counting uphill only.

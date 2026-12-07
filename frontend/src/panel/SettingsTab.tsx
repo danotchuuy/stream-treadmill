@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { KeyboardEvent, useEffect, useRef, useState } from "react";
 import {
   api,
+  apiUrl,
+  openExternal,
   fetchDiagnostics,
   UpdateStatus,
   Config,
@@ -17,6 +19,48 @@ import {
   weightUnit,
 } from "../api";
 import { Card, Num, TabProps } from "./shared";
+
+const hotkeyLabels: Record<string, string> = {
+  start: "Start or resume the belt",
+  pause: "Pause the belt",
+  stop: "Stop the belt",
+  speedUp: "Speed up one step",
+  speedDown: "Slow down one step",
+  inclineUp: "Raise the incline one step",
+  inclineDown: "Lower the incline one step",
+  viewerControl: "Turn viewer control on or off",
+};
+
+/** The key part of a combination, from a keyboard event; "" if unsupported. */
+function keyName(code: string): string {
+  const arrows: Record<string, string> = { ArrowUp: "Up", ArrowDown: "Down", ArrowLeft: "Left", ArrowRight: "Right" };
+  if (/^Key[A-Z]$/.test(code)) return code.slice(3);
+  if (/^Digit[0-9]$/.test(code)) return code.slice(5);
+  if (/^F([1-9]|1[0-9]|2[0-4])$/.test(code)) return code;
+  if (/^Numpad([0-9]|Add|Subtract|Multiply|Divide|Decimal)$/.test(code)) return code;
+  if (["Space", "PageUp", "PageDown", "Home", "End", "Insert", "Delete", "Pause"].includes(code)) return code;
+  return arrows[code] ?? "";
+}
+
+/** A field that records the next key combination pressed in it. */
+function HotkeyInput(props: { label: string; value: string; error?: string; onChange: (v: string) => void }) {
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === "Tab") return; // keep keyboard navigation working
+    e.preventDefault();
+    if (e.key === "Backspace" || e.key === "Escape") return props.onChange("");
+    const key = keyName(e.code);
+    if (!key) return; // a modifier on its own, or a key that can't be bound
+    const mods = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && "Win"].filter(Boolean);
+    props.onChange([...mods, key].join("+"));
+  };
+  return (
+    <label className="field">
+      {props.label}
+      <input type="text" readOnly value={props.value} placeholder="Click, then press keys" onKeyDown={onKeyDown} />
+      {props.error && <span className="bad-text">{props.error}</span>}
+    </label>
+  );
+}
 
 export function SettingsTab({ state, config, setConfig, run, update, setUpdate }: TabProps) {
   const [draft, setDraft] = useState(config);
@@ -37,6 +81,22 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
     api<{ supported: boolean; enabled: boolean }>("GET", "/api/autostart").then(setAutostart, () => {});
   }, []);
   const profile = (p: Partial<Profile>) => setDraft({ ...draft, profile: { ...draft.profile, ...p } });
+  const [hotkeys, setHotkeys] = useState<{ supported: boolean; commands: string[]; errors: Record<string, string> } | null>(null);
+  // Re-read after every save: that is when the keys are registered.
+  useEffect(() => {
+    api<typeof hotkeys>("GET", "/api/hotkeys").then(setHotkeys, () => {});
+  }, [config.hotkeys]);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const restore = (file: File) =>
+    run(async () => {
+      let backup: unknown;
+      try {
+        backup = JSON.parse(await file.text());
+      } catch {
+        throw new Error("That file is not a Stream Treadmill backup");
+      }
+      setConfig(await api<Config>("POST", "/api/restore", backup));
+    });
   const dirty = JSON.stringify(draft) !== JSON.stringify(config);
   const u = draft.units;
   const limit = (p: Partial<Limits>) => setDraft({ ...draft, limits: { ...draft.limits, ...p } });
@@ -149,11 +209,71 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
             Keep running in the notification area when I close the window
           </label>
         </div>
+        <div className="row">
+          <label className="check">
+            <input type="checkbox" checked={draft.appSound} onChange={(e) => setDraft({ ...draft, appSound: e.target.checked })} />
+            Play a sound in this app when a viewer action lands
+          </label>
+        </div>
+        <p className="hint">
+          The sound is for you on the treadmill: it rises when things get harder and falls when they get easier. It
+          uses the sound and volume chosen on the Overlay tab (the chime if that is set to none), and plays even
+          while the window is hidden.
+        </p>
         <p className="hint">
           With the second option on, closing the window hides it; the overlay and viewer rewards keep working. Click
           the treadmill icon near the clock to bring the window back, or right-click it and choose Quit to exit.
           {autostart && !autostart.supported && " Starting with the system is only available in the Windows app."}
         </p>
+      </Card>
+
+      <Card title="Keyboard shortcuts">
+        <p className="hint">
+          These work whichever window has the focus, including a game. Click a box and press the combination;
+          Backspace clears it. Letters and digits need Ctrl, Alt or Win; function and number-pad keys can stand
+          alone. Speed steps are 0.1 {speedUnit(u)}, incline steps 0.5 %, and everything stays inside the safety
+          limits.
+          {hotkeys && !hotkeys.supported && " Shortcuts only take effect in the Windows app."}
+        </p>
+        <div className="hotkeys">
+          {(hotkeys?.commands ?? Object.keys(hotkeyLabels)).map((cmd) => (
+            <HotkeyInput
+              key={cmd}
+              label={hotkeyLabels[cmd] ?? cmd}
+              value={draft.hotkeys[cmd] ?? ""}
+              error={draft.hotkeys[cmd] === config.hotkeys[cmd] ? hotkeys?.errors[cmd] : undefined}
+              onChange={(v) => {
+                const next = { ...draft.hotkeys, [cmd]: v };
+                if (!v) delete next[cmd];
+                setDraft({ ...draft, hotkeys: next });
+              }}
+            />
+          ))}
+        </div>
+      </Card>
+
+      <Card title="Backup">
+        <p className="hint">
+          A backup is one file with your settings, actions, programs, overlay style, remembered devices, lifetime
+          distance and session history. It holds no sign-in tokens or secrets, so after restoring on another PC you
+          connect Twitch and Kick again. Restoring replaces the current settings and adds the backup’s sessions to
+          the history.
+        </p>
+        <div className="row">
+          <button onClick={() => run(async () => openExternal(await apiUrl("/api/backup")))}>Save a backup</button>
+          <button onClick={() => fileInput.current?.click()}>Restore from a backup…</button>
+          <input
+            ref={fileInput}
+            type="file"
+            accept=".json,application/json"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = "";
+              if (file && window.confirm("Replace the current settings with the ones in this backup?")) restore(file);
+            }}
+          />
+        </div>
       </Card>
 
       <Card title="Lifetime distance">

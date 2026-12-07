@@ -14,6 +14,7 @@ import {
   toUserSpeed,
   useNow,
 } from "../api";
+import { useAlertSound } from "../sound";
 import "./overlay.css";
 
 function Stat(props: { id: string; label: string; value: string; unit: string; className?: string }) {
@@ -58,8 +59,35 @@ function AlertBox({ alert: a, now, state }: { alert: Alert; now: number; state: 
   );
 }
 
-/** The overlay itself. Used by the OBS page and by the editor's preview. */
-export function OverlayView({ state, options: o }: { state: LiveState; options: OverlayOptions }) {
+function ProgramBox({ state }: { state: LiveState }) {
+  const p = state.program!;
+  const u = state.units;
+  const target = (speed: number, incline: number) =>
+    `${toUserSpeed(speed, u).toFixed(1)} ${speedUnit(u)}${p.setIncline ? ` · ${incline.toFixed(1)} %` : ""}`;
+  return (
+    <div className="program">
+      <div className="goal-text">
+        <span className="label">
+          {p.name} · {p.step}/{p.steps}
+          {p.rounds !== 1 && ` · round ${p.round}${p.rounds > 0 ? `/${p.rounds}` : ""}`}
+        </span>
+        <span className="goal-value">{p.waiting ? "paused" : formatDuration(Math.ceil(p.remainingSec))}</span>
+      </div>
+      <div className="program-now">{target(p.speedKmh, p.inclinePct)}</div>
+      <div className="program-next">
+        {p.hasNext ? `Next: ${target(p.nextSpeedKmh, p.nextInclinePct)}` : "Last step"}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The overlay itself. Used by the OBS page and by the editor's preview;
+ * only the OBS page passes `sound`, so the editor stays quiet.
+ */
+export function OverlayView(props: { state: LiveState; options: OverlayOptions; sound?: boolean }) {
+  const { state, options: o } = props;
+  useAlertSound(state.alerts, props.sound && o.showAlerts ? o.alertSound : "off", o.alertVolume);
   const u = state.units;
   const shown = o.showAlerts ? state.alerts : [];
   const now = useNow(shown.some((a) => Date.now() < alertEnd(a)));
@@ -121,6 +149,20 @@ export function OverlayView({ state, options: o }: { state: LiveState; options: 
             <div className="bar">
               <div className="bar-fill" style={{ width: `${progress * 100}%` }} />
             </div>
+          </div>
+        )}
+        {o.showProgram && state.program && <ProgramBox state={state} />}
+        {o.showLeaderboard && state.leaders.length > 0 && (
+          <div className="leaders">
+            <div className="label">Top viewers</div>
+            <ol>
+              {state.leaders.map((l) => (
+                <li key={l.user}>
+                  <span className="leader-name">{l.user}</span>
+                  <span className="leader-count">{l.count}</span>
+                </li>
+              ))}
+            </ol>
           </div>
         )}
         {alerts.length > 0 && (

@@ -20,6 +20,9 @@ const targetFresh = 30 * time.Second
 
 const cooldownGrace = 3 * time.Second
 
+// errAtLimit is the refusal for a change that would change nothing.
+const errAtLimit = "already at the limit"
+
 type target struct {
 	value float64
 	at    time.Time
@@ -200,7 +203,7 @@ func (a *App) planLocked(c change, limits config.Limits, info treadmill.Info) (b
 		return 0, 0, err
 	}
 	if math.Abs(want-base) < 0.05 {
-		return 0, 0, errors.New("already at the limit")
+		return 0, 0, errors.New(errAtLimit)
 	}
 	if c.guarded && a.st.HRGuard && want > base {
 		return 0, 0, errors.New("your heart rate is above the limit")
@@ -260,6 +263,9 @@ func (a *App) beltCommand(name string) error {
 		a.cancelRevertsLocked()
 	}
 	a.engine.speed = nil // the treadmill picks its own speed from here
+	if name == "Stop treadmill" {
+		a.endProgramLocked("ended: the belt was stopped")
+	}
 	a.mu.Unlock()
 
 	err := errors.New("the treadmill is not connected")
@@ -334,6 +340,8 @@ func (a *App) run(act config.Action, viewer bool, platform, user string) error {
 			err = errors.New("viewer control is off")
 		case !act.Enabled:
 			err = errors.New("this action is disabled")
+		case a.program != nil && a.program.prog.LockViewers:
+			err = errors.New("a workout program is running")
 		case now.Sub(a.engine.lastAny) < time.Duration(limits.CooldownSec)*time.Second:
 			err = errors.New("on cooldown")
 		// Twitch enforces the same cooldown itself, timed from the redemption
@@ -423,6 +431,11 @@ func (a *App) runLogged(act config.Action, viewer bool, platform, user string) e
 	if err != nil {
 		e.Message = err.Error()
 	}
-	a.update(func(*State) { a.logLocked(e) })
+	a.update(func(*State) {
+		a.logLocked(e)
+		if viewer && err == nil && user != "" && user != "Anonymous" && user != hypeUser {
+			a.leaders[user]++
+		}
+	})
 	return err
 }

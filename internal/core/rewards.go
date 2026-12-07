@@ -27,6 +27,8 @@ func (a *App) actionStatusLocked(act config.Action, limits config.Limits) Action
 		return no("viewer control is off")
 	case a.dev == nil:
 		return no("the treadmill is not connected")
+	case a.program != nil && a.program.prog.LockViewers:
+		return no("a workout program is running")
 	}
 	c, err := describe(act)
 	c.guarded = true

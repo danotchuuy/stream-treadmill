@@ -27,6 +27,9 @@ type DeviceState struct {
 	Remembered string `json:"remembered"`
 	Simulated  bool   `json:"simulated"`
 	Error      string `json:"error"`
+	// Retry is above zero while the app is reconnecting by itself after a
+	// dropped connection: the number of the attempt under way or coming up.
+	Retry int `json:"retry"`
 }
 
 type ScanState struct {
@@ -75,8 +78,14 @@ type State struct {
 	Twitch twitch.Status `json:"twitch"`
 	Kick   kick.Status   `json:"kick"`
 	// AutoReconnect: connect to the remembered devices when the app starts.
-	AutoReconnect bool       `json:"autoReconnect"`
-	Log           []LogEntry `json:"log"`
+	AutoReconnect bool `json:"autoReconnect"`
+	// RetryOnDrop: reconnect by itself after a dropped connection.
+	RetryOnDrop bool `json:"retryOnDrop"`
+	// Program is the interval program in progress, if any.
+	Program *ProgramStatus `json:"program"`
+	// Leaders are the viewers with the most actions this session.
+	Leaders []Leader   `json:"leaders"`
+	Log     []LogEntry `json:"log"`
 	// Actions says, per action ID, whether viewers can use it right now.
 	Actions map[string]ActionStatus `json:"actions"`
 	// Copied from config so the overlay needs only this one stream.
@@ -116,12 +125,18 @@ type App struct {
 	alertSeq int64
 	chatLast map[string]time.Time
 
+	retries   map[string]*retry // by device kind, while reconnecting
+	program   *programRun
+	leaders   map[string]int
+	hypeLevel int // highest level acted on in the current hype train
+
 	engine  engine
 	rewards rewardSync
 }
 
 func New(store *config.Store, kickRedirect string) *App {
 	a := &App{Store: store, ble: treadmill.NewBLE(), subs: map[chan struct{}]struct{}{}, chatLast: map[string]time.Time{}}
+	a.retries, a.leaders = map[string]*retry{}, map[string]int{}
 	hist, err := history.Open(store.Dir())
 	if err != nil {
 		diag.Printf("history: %v", err)
@@ -162,6 +177,7 @@ func (a *App) Start() {
 	a.Kick.Start()
 	go a.rewardLoop()
 	go a.totalLoop()
+	go a.programLoop()
 	if a.Store.Get().Devices.AutoReconnect {
 		// Connecting only reads from the devices; nothing moves until the
 		// operator or an armed viewer action says so.
@@ -172,6 +188,10 @@ func (a *App) Start() {
 
 // Close releases the Bluetooth devices.
 func (a *App) Close() {
+	a.mu.Lock()
+	a.cancelRetryLocked("treadmill")
+	a.cancelRetryLocked("hrm")
+	a.mu.Unlock()
 	a.saveTotal()
 	a.saveSession()
 	a.hideRewards()
@@ -224,7 +244,9 @@ func (a *App) Snapshot() State {
 	s.Scan.Devices = append([]treadmill.Found{}, a.st.Scan.Devices...)
 	s.Units, s.Overlay = cfg.Units, cfg.Overlay
 	s.Treadmill.Remembered, s.HRM.Remembered = cfg.Devices.Treadmill.Name, cfg.Devices.HRM.Name
-	s.AutoReconnect = cfg.Devices.AutoReconnect
+	s.AutoReconnect, s.RetryOnDrop = cfg.Devices.AutoReconnect, !cfg.Devices.NoRetry
+	s.Program = a.programStatusLocked()
+	s.Leaders = a.leadersLocked()
 	s.Actions = make(map[string]ActionStatus, len(cfg.Actions))
 	for _, act := range cfg.Actions {
 		s.Actions[act.ID] = a.actionStatusLocked(act, cfg.Limits)
@@ -317,6 +339,7 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 	}
 	if moving && dt > 0 {
 		a.sess.addLocked(now, dt, a.st.HeartRate, a.st.Treadmill.Simulated)
+		a.sess.recordLocked(now, &a.st)
 	}
 	a.notifyLocked()
 }
@@ -330,6 +353,7 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	a.lastDevEnergy, a.devEnergySeen = nil, false
 	a.cancelRevertsLocked()
 	a.engine.reset()
+	a.endProgramLocked("ended: the treadmill disconnected")
 	if dev != nil || errMsg != "" {
 		diag.Printf("treadmill: disconnected %s", errMsg)
 	}
@@ -343,7 +367,16 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	return dev
 }
 
+// DisconnectTreadmill disconnects on the operator's say-so, which also stops
+// any automatic reconnecting.
 func (a *App) DisconnectTreadmill() {
+	a.mu.Lock()
+	a.cancelRetryLocked("treadmill")
+	a.mu.Unlock()
+	a.disconnectTreadmill()
+}
+
+func (a *App) disconnectTreadmill() {
 	a.mu.Lock()
 	dev := a.dropTreadmillLocked("")
 	a.mu.Unlock()
@@ -354,15 +387,20 @@ func (a *App) DisconnectTreadmill() {
 
 // ConnectTreadmill connects in the background; progress shows up in State.
 // An empty address connects the simulator.
-func (a *App) ConnectTreadmill(address, name string) { a.connectTreadmill(address, name, false) }
+func (a *App) ConnectTreadmill(address, name string) { a.connectTreadmill(address, name, false, 0) }
 
-func (a *App) connectTreadmill(address, name string, reconnect bool) {
-	a.DisconnectTreadmill()
+// connectTreadmill: attempt is above zero when this is an automatic retry
+// after a dropped connection.
+func (a *App) connectTreadmill(address, name string, reconnect bool, attempt int) {
+	a.disconnectTreadmill()
 	a.mu.Lock()
+	if attempt == 0 {
+		a.cancelRetryLocked("treadmill")
+	}
 	a.devGen++
 	gen := a.devGen
-	diag.Printf("treadmill: connecting to %q %s", name, address)
-	a.st.Treadmill = DeviceState{Status: "connecting", Name: name, Simulated: address == ""}
+	diag.Printf("treadmill: connecting to %q %s (retry %d)", name, address, attempt)
+	a.st.Treadmill = DeviceState{Status: "connecting", Name: name, Simulated: address == "", Retry: attempt}
 	a.notifyLocked()
 	a.mu.Unlock()
 
@@ -373,6 +411,7 @@ func (a *App) connectTreadmill(address, name string, reconnect bool) {
 				a.mu.Lock()
 				if gen == a.devGen {
 					a.dropTreadmillLocked(err.Error())
+					a.scheduleRetryLocked("treadmill", 1)
 				}
 				a.mu.Unlock()
 			},
@@ -398,7 +437,11 @@ func (a *App) connectTreadmill(address, name string, reconnect bool) {
 		if err != nil {
 			diag.Printf("treadmill: connect failed: %v", err)
 			a.st.Treadmill = DeviceState{Status: "disconnected", Error: err.Error()}
+			if attempt > 0 {
+				a.scheduleRetryLocked("treadmill", attempt+1)
+			}
 		} else {
+			a.cancelRetryLocked("treadmill")
 			a.dev = dev
 			info := dev.Info()
 			diag.Printf("treadmill: connected, speed range %+v, incline range %+v", info.Speed, info.Incline)
@@ -409,7 +452,16 @@ func (a *App) connectTreadmill(address, name string, reconnect bool) {
 	}()
 }
 
+// DisconnectHRM disconnects on the operator's say-so, which also stops any
+// automatic reconnecting.
 func (a *App) DisconnectHRM() {
+	a.mu.Lock()
+	a.cancelRetryLocked("hrm")
+	a.mu.Unlock()
+	a.disconnectHRM()
+}
+
+func (a *App) disconnectHRM() {
 	a.mu.Lock()
 	h := a.hrm
 	a.hrm = nil
@@ -423,15 +475,18 @@ func (a *App) DisconnectHRM() {
 	}
 }
 
-func (a *App) ConnectHRM(address, name string) { a.connectHRM(address, name, false) }
+func (a *App) ConnectHRM(address, name string) { a.connectHRM(address, name, false, 0) }
 
-func (a *App) connectHRM(address, name string, reconnect bool) {
-	a.DisconnectHRM()
+func (a *App) connectHRM(address, name string, reconnect bool, attempt int) {
+	a.disconnectHRM()
 	a.mu.Lock()
+	if attempt == 0 {
+		a.cancelRetryLocked("hrm")
+	}
 	a.hrmGen++
 	gen := a.hrmGen
-	diag.Printf("hrm: connecting to %q %s", name, address)
-	a.st.HRM = DeviceState{Status: "connecting", Name: name}
+	diag.Printf("hrm: connecting to %q %s (retry %d)", name, address, attempt)
+	a.st.HRM = DeviceState{Status: "connecting", Name: name, Retry: attempt}
 	a.notifyLocked()
 	a.mu.Unlock()
 
@@ -451,8 +506,10 @@ func (a *App) connectHRM(address, name string, reconnect bool) {
 				if gen == a.hrmGen {
 					a.hrm = nil
 					a.hrmGen++
+					diag.Printf("hrm: disconnected %v", err)
 					a.st.HRM = DeviceState{Status: "disconnected", Error: err.Error()}
 					a.setHeartRateLocked(0, 0)
+					a.scheduleRetryLocked("hrm", 1)
 					a.notifyLocked()
 				}
 				a.mu.Unlock()
@@ -468,8 +525,12 @@ func (a *App) connectHRM(address, name string, reconnect bool) {
 		if err != nil {
 			diag.Printf("hrm: connect failed: %v", err)
 			a.st.HRM = DeviceState{Status: "disconnected", Error: err.Error()}
+			if attempt > 0 {
+				a.scheduleRetryLocked("hrm", attempt+1)
+			}
 		} else {
 			diag.Printf("hrm: connected")
+			a.cancelRetryLocked("hrm")
 			a.remember("hrm", name, address)
 			a.hrm = h
 			a.st.HRM = DeviceState{Status: "connected", Name: name}
@@ -497,9 +558,9 @@ func (a *App) Reconnect(kind string) error {
 	d := a.Store.Get().Devices
 	switch {
 	case kind == "treadmill" && d.Treadmill.Name != "":
-		a.connectTreadmill(d.Treadmill.Address, d.Treadmill.Name, true)
+		a.connectTreadmill(d.Treadmill.Address, d.Treadmill.Name, true, 0)
 	case kind == "hrm" && d.HRM.Name != "":
-		a.connectHRM(d.HRM.Address, d.HRM.Name, true)
+		a.connectHRM(d.HRM.Address, d.HRM.Name, true, 0)
 	default:
 		return errors.New("there is no remembered device to reconnect to")
 	}
@@ -515,8 +576,26 @@ func (a *App) Forget(kind string) error {
 			c.Devices.Treadmill = config.SavedDevice{}
 		}
 	})
-	a.Notify()
+	a.update(func(*State) { a.cancelRetryLocked(kind) })
 	return err
+}
+
+// SetRetryOnDrop chooses whether a dropped device is reconnected by itself.
+func (a *App) SetRetryOnDrop(on bool) error {
+	err := a.Store.Update(func(c *config.Config) { c.Devices.NoRetry = !on })
+	a.update(func(*State) {
+		if !on {
+			a.cancelRetryLocked("treadmill")
+			a.cancelRetryLocked("hrm")
+		}
+	})
+	return err
+}
+
+// RestoreTotal sets the lifetime distance, when restoring a backup.
+func (a *App) RestoreTotal(m float64) {
+	a.update(func(st *State) { st.TotalDistanceM = m })
+	a.saveTotal()
 }
 
 // SetAutoReconnect chooses whether remembered devices connect at start-up.
@@ -573,6 +652,7 @@ func (a *App) ResetSession() {
 	a.update(func(st *State) {
 		st.DistanceM, st.MovingSec, st.CaloriesKcal, st.ElevationM = 0, 0, 0, 0
 		a.sess = sessionStats{}
+		clear(a.leaders)
 	})
 }
 

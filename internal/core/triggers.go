@@ -14,8 +14,23 @@ import (
 // onTwitchEvent handles what Twitch reports besides reward redemptions.
 func (a *App) onTwitchEvent(ev twitch.Event) {
 	switch ev.Kind {
-	case twitch.Cheer, twitch.Sub, twitch.Gift:
+	case twitch.Cheer, twitch.Sub, twitch.Gift, twitch.Raid:
 		a.Trigger(ev.Kind, ev.User, ev.Amount)
+	case twitch.Hype:
+		// Progress events repeat the level with every contribution; act
+		// once per level, and start over with each new train.
+		a.mu.Lock()
+		if ev.Text == "begin" {
+			a.hypeLevel = 0
+		}
+		fresh := ev.Amount > a.hypeLevel
+		if fresh {
+			a.hypeLevel = ev.Amount
+		}
+		a.mu.Unlock()
+		if fresh {
+			a.Trigger(twitch.Hype, hypeUser, ev.Amount)
+		}
 	case twitch.Chat:
 		reply := a.ChatReply(ev.Text)
 		if reply == "" {
@@ -29,9 +44,10 @@ func (a *App) onTwitchEvent(ev twitch.Event) {
 	}
 }
 
-// pickTrigger chooses the action a cheer, subscription or gift sets off: for
-// bits and gifts the enabled action with the highest threshold the amount
-// reaches, for subscriptions the first enabled action that asks for them.
+// pickTrigger chooses the action an event sets off: for bits, gifts and raids
+// the enabled action with the highest threshold the amount reaches, for
+// subscriptions the first enabled action that asks for them, and for a hype
+// train the first enabled action set to exactly that level.
 func pickTrigger(actions []config.Action, kind string, amount int) (best config.Action, found bool) {
 	bestMin := 0
 	for _, act := range actions {
@@ -44,6 +60,13 @@ func pickTrigger(actions []config.Action, kind string, amount int) (best config.
 			threshold = act.BitsMin
 		case twitch.Gift:
 			threshold = act.GiftMin
+		case twitch.Raid:
+			threshold = act.RaidMin
+		case twitch.Hype:
+			if act.HypeLevel == amount && amount > 0 && !found {
+				best, found = act, true
+			}
+			continue
 		case twitch.Sub:
 			if act.OnSub && !found {
 				best, found = act, true
@@ -68,6 +91,8 @@ func (a *App) Trigger(kind, user string, amount int) bool {
 		twitch.Cheer: fmt.Sprintf("twitch · %d bits", amount),
 		twitch.Sub:   "twitch · sub",
 		twitch.Gift:  fmt.Sprintf("twitch · %d gift subs", amount),
+		twitch.Raid:  fmt.Sprintf("twitch · raid of %d", amount),
+		twitch.Hype:  fmt.Sprintf("twitch · hype level %d", amount),
 	}[kind]
 	_ = a.runLogged(act, true, source, user)
 	return true
@@ -86,11 +111,12 @@ var chatCommands = map[string]string{
 	"!calories": "calories", "!cals": "calories",
 	"!heartrate": "heart", "!hr": "heart", "!bpm": "heart",
 	"!treadmill": "stats", "!stats": "stats",
+	"!top": "top", "!leaderboard": "top",
 }
 
 // ChatCommands lists the commands the app answers, for the settings page.
 func ChatCommands() []string {
-	return []string{"!treadmill", "!speed", "!incline", "!pace", "!distance", "!calories", "!heartrate"}
+	return []string{"!treadmill", "!speed", "!incline", "!pace", "!distance", "!calories", "!heartrate", "!top"}
 }
 
 // ChatReply returns the answer to a chat message, or "" when it is not one of
@@ -135,6 +161,16 @@ func (a *App) ChatReply(text string) string {
 		heart = fmt.Sprintf("%d bpm", s.HeartRate)
 	}
 
+	if cmd == "top" {
+		if len(s.Leaders) == 0 {
+			return "Nobody has changed the treadmill yet this stream."
+		}
+		parts := make([]string, len(s.Leaders))
+		for i, l := range s.Leaders {
+			parts[i] = fmt.Sprintf("%s (%d)", l.User, l.Count)
+		}
+		return "Most treadmill actions this stream: " + strings.Join(parts, ", ") + "."
+	}
 	if s.Treadmill.Status != "connected" && cmd != "distance" && cmd != "calories" && cmd != "heart" {
 		return "The treadmill isn't connected right now."
 	}

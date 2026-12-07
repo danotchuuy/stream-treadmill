@@ -12,6 +12,7 @@ import (
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
+	"github.com/danotchuuy/stream-treadmill/internal/hotkey"
 	"github.com/danotchuuy/stream-treadmill/internal/server"
 	"github.com/danotchuuy/stream-treadmill/internal/update"
 )
@@ -36,6 +37,12 @@ func main() {
 		app.Close()
 		os.Exit(0)
 	}}
+	srv.Hotkeys = &hotkey.Manager{Handle: func(cmd string) {
+		if err := app.RunCommand(cmd); err != nil {
+			diag.Printf("hotkey: %s: %v", cmd, err)
+		}
+	}}
+	srv.ApplyHotkeys()
 	go srv.Update.Run()
 	app.Start()
 	defer app.Close()

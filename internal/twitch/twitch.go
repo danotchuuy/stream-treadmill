@@ -26,7 +26,7 @@ const (
 	// came later, for bits, subscription and chat features; a sign-in from
 	// before then lacks them and only those features are unavailable.
 	scopes = "channel:read:redemptions channel:manage:redemptions " +
-		"bits:read channel:read:subscriptions user:read:chat user:write:chat"
+		"bits:read channel:read:subscriptions user:read:chat user:write:chat channel:read:hype_train"
 	eventSubURL = "wss://eventsub.wss.twitch.tv/ws"
 	redeemType  = "channel.channel_points_custom_reward_redemption.add"
 
@@ -35,7 +35,10 @@ const (
 	resubType     = "channel.subscription.message"
 	giftType      = "channel.subscription.gift"
 	chatType      = "channel.chat.message"
-	needsNewLogin = "Bits, subscription and chat features need new permissions: disconnect Twitch here and connect again."
+	raidType      = "channel.raid"
+	hypeBeginType = "channel.hype_train.begin"
+	hypeType      = "channel.hype_train.progress"
+	needsNewLogin = "Bits, subscription, hype train and chat features need new permissions: disconnect Twitch here and connect again."
 )
 
 // Event kinds.
@@ -44,6 +47,8 @@ const (
 	Sub   = "sub"
 	Gift  = "gift"
 	Chat  = "chat"
+	Raid  = "raid" // Amount is the number of viewers
+	Hype  = "hype" // Amount is the level; Text is "begin" for a new train
 )
 
 // Event is something that happened on the channel other than a reward
@@ -392,6 +397,10 @@ type wsMessage struct {
 			Bits   int  `json:"bits"`
 			IsGift bool `json:"is_gift"`
 			Total  int  `json:"total"`
+			// Raids and hype trains.
+			RaiderName string `json:"from_broadcaster_user_name"`
+			Viewers    int    `json:"viewers"`
+			Level      int    `json:"level"`
 			// Chat messages. Message is an object here but a plain
 			// string on cheers, hence the raw form.
 			ChatterName  string          `json:"chatter_user_name"`
@@ -490,13 +499,19 @@ func (c *Client) redeem(ctx context.Context, userID string, m wsMessage) {
 // with a sign-in that predates these features.
 func (c *Client) subscribeExtras(ctx context.Context, userID, sessionID string) string {
 	notice := ""
-	for _, typ := range []string{cheerType, subType, resubType, giftType, chatType} {
+	for _, typ := range []string{cheerType, subType, resubType, giftType, chatType, raidType, hypeBeginType, hypeType} {
 		cond := map[string]string{"broadcaster_user_id": userID}
-		if typ == chatType {
+		version := "1"
+		switch typ {
+		case chatType:
 			cond["user_id"] = userID
+		case raidType:
+			cond = map[string]string{"to_broadcaster_user_id": userID}
+		case hypeBeginType, hypeType:
+			version = "2"
 		}
 		err := c.api(ctx, "POST", "/eventsub/subscriptions", map[string]any{
-			"type": typ, "version": "1", "condition": cond,
+			"type": typ, "version": version, "condition": cond,
 			"transport": map[string]string{"method": "websocket", "session_id": sessionID},
 		}, nil)
 		var ae *apiError
@@ -531,6 +546,12 @@ func toEvent(m wsMessage) (Event, bool) {
 		return Event{Kind: Sub, User: user}, true
 	case giftType:
 		return Event{Kind: Gift, User: user, Amount: e.Total}, e.Total > 0
+	case raidType:
+		return Event{Kind: Raid, User: e.RaiderName, Amount: e.Viewers}, e.RaiderName != ""
+	case hypeBeginType:
+		return Event{Kind: Hype, Amount: e.Level, Text: "begin"}, e.Level > 0
+	case hypeType:
+		return Event{Kind: Hype, Amount: e.Level}, e.Level > 0
 	case chatType:
 		var msg struct {
 			Text string `json:"text"`

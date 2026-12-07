@@ -13,6 +13,8 @@ import (
 	"net"
 	"net/http"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,6 +22,8 @@ import (
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
+	"github.com/danotchuuy/stream-treadmill/internal/history"
+	"github.com/danotchuuy/stream-treadmill/internal/hotkey"
 	"github.com/danotchuuy/stream-treadmill/internal/update"
 )
 
@@ -35,6 +39,19 @@ type Server struct {
 	Update *update.Manager
 	// OnShow brings the desktop window to the front; nil when there is none.
 	OnShow func()
+	// Hotkeys registers the system-wide shortcuts; nil disables them.
+	Hotkeys *hotkey.Manager
+}
+
+// ApplyHotkeys registers the configured hotkeys. Call it once at start-up;
+// saving the settings calls it again.
+func (s *Server) ApplyHotkeys() {
+	if s.Hotkeys != nil {
+		st := s.Hotkeys.Apply(s.App.Store.Get().Hotkeys)
+		for cmd, e := range st.Errors {
+			diag.Printf("hotkey: %s: %s", cmd, e)
+		}
+	}
 }
 
 func (s *Server) hosts() []string {
@@ -135,6 +152,10 @@ type publicConfig struct {
 	Chat    config.Chat     `json:"chat"`
 	// CloseToTray keeps the app in the notification area when the window closes.
 	CloseToTray bool `json:"closeToTray"`
+	// AppSound plays the alert sound in the app when a viewer action lands.
+	AppSound bool              `json:"appSound"`
+	Programs []config.Program  `json:"programs"`
+	Hotkeys  map[string]string `json:"hotkeys"`
 	// ChatCommands lists the commands the app answers; read-only.
 	ChatCommands []string `json:"chatCommands"`
 	Twitch       struct {
@@ -153,6 +174,13 @@ func (s *Server) publicConfig() publicConfig {
 	p := publicConfig{
 		Units: c.Units, Limits: c.Limits, Overlay: c.Overlay, Actions: c.Actions,
 		Profile: c.Profile, Chat: c.Chat, CloseToTray: c.CloseToTray, ChatCommands: core.ChatCommands(),
+		AppSound: c.AppSound, Programs: c.Programs, Hotkeys: c.Hotkeys,
+	}
+	if p.Programs == nil {
+		p.Programs = []config.Program{}
+	}
+	if p.Hotkeys == nil {
+		p.Hotkeys = map[string]string{}
 	}
 	if p.Actions == nil {
 		p.Actions = []config.Action{}
@@ -207,8 +235,40 @@ func validate(c *config.Config) error {
 		default:
 			return fmt.Errorf("action %q has an unknown type", a.Name)
 		}
-		if a.DurationSec < 0 || a.CooldownSec < 0 || a.Cost < 0 || a.BitsMin < 0 || a.GiftMin < 0 {
+		if a.DurationSec < 0 || a.CooldownSec < 0 || a.Cost < 0 || a.BitsMin < 0 || a.GiftMin < 0 || a.RaidMin < 0 || a.HypeLevel < 0 {
 			return fmt.Errorf("action %q has a negative duration, cooldown, cost or trigger amount", a.Name)
+		}
+	}
+	ids = map[string]bool{}
+	if len(c.Programs) > 50 {
+		return errors.New("at most 50 programs")
+	}
+	for _, p := range c.Programs {
+		if p.ID == "" || ids[p.ID] {
+			return errors.New("every program needs a unique id")
+		}
+		ids[p.ID] = true
+		if strings.TrimSpace(p.Name) == "" || len(p.Name) > 60 {
+			return errors.New("every program needs a name of at most 60 characters")
+		}
+		if len(p.Steps) == 0 || len(p.Steps) > 60 || p.Rounds < 0 || p.Rounds > 999 {
+			return fmt.Errorf("program %q needs 1 to 60 steps and 0 to 999 rounds", p.Name)
+		}
+		for _, st := range p.Steps {
+			if st.DurationSec < 5 || st.DurationSec > 6*3600 || st.SpeedKmh < 0 || st.SpeedKmh > 25 || st.InclinePct < -10 || st.InclinePct > 40 {
+				return fmt.Errorf("program %q has a step outside 5 seconds to 6 hours, 0 to 25 km/h or -10 to 40 %%", p.Name)
+			}
+		}
+	}
+	for cmd, combo := range c.Hotkeys {
+		if !slices.Contains(hotkey.Commands, cmd) {
+			return fmt.Errorf("unknown hotkey command %q", cmd)
+		}
+		if combo == "" {
+			continue
+		}
+		if _, _, err := hotkey.Parse(combo); err != nil {
+			return fmt.Errorf("hotkey %q: %w", combo, err)
 		}
 	}
 	return nil
@@ -240,6 +300,8 @@ func validateOverlay(o *config.Overlay) error {
 		return errors.New("overlay custom CSS is limited to 20,000 characters")
 	case o.GoalDistanceM < 0 || o.GoalDistanceM > 1e6, len(o.GoalLabel) > 40:
 		return errors.New("the goal must be between 0 and 1000 km, with a caption of at most 40 characters")
+	case !slices.Contains(config.AlertSounds, o.AlertSound), o.AlertVolume < 0 || o.AlertVolume > 1:
+		return errors.New("unknown alert sound, or a volume outside 0 to 1")
 	}
 	return nil
 }
@@ -283,17 +345,15 @@ func (s *Server) Handler() http.Handler {
 		next := config.Config{
 			Units: in.Units, Limits: in.Limits, Overlay: in.Overlay, Actions: in.Actions,
 			Profile: in.Profile, Chat: in.Chat, CloseToTray: in.CloseToTray,
+			AppSound: in.AppSound, Programs: in.Programs, Hotkeys: in.Hotkeys,
 		}
 		if err := validate(&next); err != nil {
 			return err
 		}
-		err := app.Store.Update(func(c *config.Config) {
-			c.Units, c.Limits, c.Overlay, c.Actions = next.Units, next.Limits, next.Overlay, next.Actions
-			c.Profile, c.Chat, c.CloseToTray = next.Profile, next.Chat, next.CloseToTray
-		})
-		if err != nil {
+		if err := app.Store.Update(func(c *config.Config) { copySettings(c, &next) }); err != nil {
 			return err
 		}
+		s.ApplyHotkeys()
 		app.Notify()
 		writeJSON(w, http.StatusOK, s.publicConfig())
 		return nil
@@ -322,6 +382,98 @@ func (s *Server) Handler() http.Handler {
 	handle("GET /api/history", func(w http.ResponseWriter, r *http.Request) error {
 		writeJSON(w, http.StatusOK, app.History.List())
 		return nil
+	})
+	sessionID := func(r *http.Request) (history.Session, error) {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		x, found := app.History.Get(id)
+		if !found {
+			return x, errors.New("session not found")
+		}
+		return x, nil
+	}
+	// A session's readings every quarter minute, for its chart.
+	handle("GET /api/history/{id}/series", func(w http.ResponseWriter, r *http.Request) error {
+		x, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, app.History.Series(x.ID))
+		return nil
+	})
+	// A session as an activity file for Strava, Garmin Connect and the like.
+	handle("GET /api/history/{id}/activity.tcx", func(w http.ResponseWriter, r *http.Request) error {
+		x, err := sessionID(r)
+		if err != nil {
+			return err
+		}
+		name := "treadmill-" + x.Start.Local().Format("2006-01-02-1504") + ".tcx"
+		w.Header().Set("Content-Type", "application/vnd.garmin.tcx+xml")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		w.Header().Set("Cache-Control", "no-store")
+		return history.WriteTCX(w, x, app.History.Series(x.ID))
+	})
+
+	// Everything but the sign-ins, as one file, and back again.
+	handle("GET /api/backup", func(w http.ResponseWriter, r *http.Request) error {
+		name := "stream-treadmill-backup-" + time.Now().Format("2006-01-02") + ".json"
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"`)
+		w.Header().Set("Cache-Control", "no-store")
+		return json.NewEncoder(w).Encode(s.backup())
+	})
+	handle("POST /api/restore", func(w http.ResponseWriter, r *http.Request) error {
+		var in backupFile
+		if err := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 64<<20)).Decode(&in); err != nil {
+			return errors.New("that file is not a Stream Treadmill backup")
+		}
+		if err := s.restore(&in); err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, s.publicConfig())
+		return nil
+	})
+
+	handle("POST /api/program/start", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.StartProgram(in.ID); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/program/stop", func(w http.ResponseWriter, r *http.Request) error {
+		app.StopProgram()
+		return ok(w)
+	})
+	handle("POST /api/program/skip", func(w http.ResponseWriter, r *http.Request) error {
+		if err := app.SkipProgramStep(); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("GET /api/hotkeys", func(w http.ResponseWriter, r *http.Request) error {
+		st := hotkey.Status{Commands: hotkey.Commands, Errors: map[string]string{}}
+		if s.Hotkeys != nil {
+			st = s.Hotkeys.Status()
+		}
+		writeJSON(w, http.StatusOK, st)
+		return nil
+	})
+	handle("POST /api/devices/retry", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.SetRetryOnDrop(in.Enabled); err != nil {
+			return err
+		}
+		return ok(w)
 	})
 	handle("POST /api/history/delete", func(w http.ResponseWriter, r *http.Request) error {
 		var in struct {
@@ -663,4 +815,86 @@ func (s *Server) events(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+// copySettings copies everything the settings pages edit from one config to
+// another, leaving sign-ins, remembered devices and totals alone.
+func copySettings(dst, src *config.Config) {
+	dst.Units, dst.Limits, dst.Overlay, dst.Actions = src.Units, src.Limits, src.Overlay, src.Actions
+	dst.Profile, dst.Chat, dst.CloseToTray = src.Profile, src.Chat, src.CloseToTray
+	dst.AppSound, dst.Programs, dst.Hotkeys = src.AppSound, src.Programs, src.Hotkeys
+}
+
+// backupFile is the app's settings and history in one file. It deliberately
+// holds no sign-in tokens or secrets.
+type backupFile struct {
+	App     string                     `json:"app"`
+	Version int                        `json:"version"`
+	Created time.Time                  `json:"created"`
+	Config  config.Config              `json:"config"`
+	History []history.Session          `json:"history"`
+	Series  map[string][]history.Point `json:"series"`
+}
+
+const backupApp = "stream-treadmill"
+
+func (s *Server) backup() backupFile {
+	c := s.App.Store.Get()
+	c.TotalDistanceM = s.App.Snapshot().TotalDistanceM
+	// Application IDs are not secret; tokens and the Kick secret stay behind.
+	c.Twitch = config.Twitch{ClientID: c.Twitch.ClientID}
+	c.Kick = config.Kick{ClientID: c.Kick.ClientID}
+	b := backupFile{App: backupApp, Version: 1, Created: time.Now(), Config: c, History: s.App.History.List(), Series: map[string][]history.Point{}}
+	for _, x := range b.History {
+		if pts := s.App.History.Series(x.ID); len(pts) > 0 {
+			b.Series[strconv.FormatInt(x.ID, 10)] = pts
+		}
+	}
+	return b
+}
+
+// restore applies a backup: settings replace the current ones, sessions are
+// added to the history (replacing any with the same start time), and the
+// current sign-ins are kept.
+func (s *Server) restore(b *backupFile) error {
+	if b.App != backupApp || b.Version != 1 {
+		return errors.New("that file is not a Stream Treadmill backup")
+	}
+	if b.Config.Overlay.AlertSound == "" { // backups from before sounds existed
+		b.Config.Overlay.AlertSound = "off"
+	}
+	if err := validate(&b.Config); err != nil {
+		return fmt.Errorf("the backup's settings are not valid: %w", err)
+	}
+	if b.Config.TotalDistanceM < 0 {
+		return errors.New("the backup's settings are not valid: negative total distance")
+	}
+	err := s.App.Store.Update(func(c *config.Config) {
+		copySettings(c, &b.Config)
+		c.Devices = b.Config.Devices
+		if c.Twitch.ClientID == "" {
+			c.Twitch.ClientID = b.Config.Twitch.ClientID
+		}
+		if c.Kick.ClientID == "" {
+			c.Kick.ClientID = b.Config.Kick.ClientID
+		}
+	})
+	if err != nil {
+		return err
+	}
+	for _, x := range b.History {
+		if x.ID == 0 || x.Start.IsZero() {
+			continue
+		}
+		if err := s.App.History.Upsert(x); err != nil {
+			return err
+		}
+		if err := s.App.History.SaveSeries(x.ID, b.Series[strconv.FormatInt(x.ID, 10)]); err != nil {
+			return err
+		}
+	}
+	s.App.RestoreTotal(b.Config.TotalDistanceM)
+	s.ApplyHotkeys()
+	s.App.Notify()
+	return nil
 }

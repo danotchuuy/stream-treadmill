@@ -9,6 +9,8 @@ export interface DeviceState {
   error: string;
   /** Name of the last device of this kind, offered for reconnecting; "" if none. */
   remembered: string;
+  /** Above zero while reconnecting by itself after a drop: the attempt number. */
+  retry: number;
 }
 
 export interface FoundDevice {
@@ -42,6 +44,54 @@ export interface Alert {
   applied: number;
   durationSec: number;
 }
+
+/** The interval program in progress. */
+export interface ProgramStatus {
+  id: string;
+  name: string;
+  step: number;
+  steps: number;
+  round: number;
+  /** 0: repeats until stopped. */
+  rounds: number;
+  remainingSec: number;
+  /** True while the belt is halted and the step clock stands still. */
+  waiting: boolean;
+  speedKmh: number;
+  inclinePct: number;
+  setIncline: boolean;
+  lockViewers: boolean;
+  hasNext: boolean;
+  nextSpeedKmh: number;
+  nextInclinePct: number;
+}
+
+export interface ProgramStep {
+  durationSec: number;
+  speedKmh: number;
+  inclinePct: number;
+}
+
+export interface Program {
+  id: string;
+  name: string;
+  steps: ProgramStep[];
+  /** 0: repeat until stopped. */
+  rounds: number;
+  setIncline: boolean;
+  lockViewers: boolean;
+}
+
+/** One reading within a session. */
+export interface SeriesPoint {
+  t: number; // Unix seconds
+  d: number; // metres since the session began
+  s: number; // km/h
+  i: number; // percent
+  h: number; // bpm, 0 = none
+}
+
+export type AlertSound = "off" | "chime" | "blip" | "bell" | "arcade";
 
 export interface Session {
   id: number;
@@ -83,6 +133,10 @@ export interface OverlayOptions {
   showGoal: boolean;
   goalDistanceM: number;
   goalLabel: string;
+  showProgram: boolean;
+  showLeaderboard: boolean;
+  alertSound: AlertSound;
+  alertVolume: number;
   layout: "row" | "column";
   fontFamily: string;
   scale: number;
@@ -117,6 +171,11 @@ export interface LiveState {
   viewerControl: boolean;
   /** Connect to the remembered devices when the app starts. */
   autoReconnect: boolean;
+  /** Reconnect by itself after a dropped connection. */
+  retryOnDrop: boolean;
+  program: ProgramStatus | null;
+  /** Viewers with the most actions this session. */
+  leaders: { user: string; count: number }[];
   paused: boolean;
   scan: { kind: string; running: boolean; error: string; devices: FoundDevice[] };
   twitch: PlatformStatus;
@@ -145,6 +204,8 @@ export interface Action {
   bitsMin: number;
   giftMin: number;
   onSub: boolean;
+  raidMin: number;
+  hypeLevel: number;
 }
 
 export interface Limits {
@@ -172,6 +233,11 @@ export interface Config {
   profile: Profile;
   chat: { enabled: boolean };
   closeToTray: boolean;
+  /** Play the alert sound in the app when a viewer action lands. */
+  appSound: boolean;
+  programs: Program[];
+  /** Command name to key combination, e.g. { stop: "Ctrl+Alt+S" }. */
+  hotkeys: Record<string, string>;
   /** The chat commands the app answers; read-only. */
   chatCommands: string[];
   twitch: { clientId: string };

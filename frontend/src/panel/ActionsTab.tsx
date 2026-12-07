@@ -35,6 +35,8 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         bitsMin: 0,
         giftMin: 0,
         onSub: false,
+        raidMin: 0,
+        hypeLevel: 0,
       },
     ]);
   const createReward = (a: Action, platform: "twitch" | "kick") =>
@@ -47,7 +49,8 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         It then shows the reward to viewers only while it would work (hidden when viewer control is off, the action is
         disabled, or the treadmill is already at that limit), sets the cooldown on Twitch, and refunds anything it has
         to refuse. Twitch only displays cooldowns of 60 seconds or more. On Twitch an action can also be set off by
-        bits, gifted subs or a subscription; those follow the same safety rules but cannot be refunded when refused.
+        bits, gifted subs, a subscription, an incoming raid, or a hype train reaching a level (once per train; make
+        one action per level to have it build up); those follow the same safety rules but cannot be refunded when refused.
       </p>
       {draft.map((a) => {
         const isSpeed = a.type.startsWith("speed");
@@ -116,6 +119,14 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
               <label className="field">
                 Gifted subs, at least (0 = off)
                 <Num value={a.giftMin} min={0} onChange={(v) => patch(a.id, { giftMin: Math.max(0, Math.round(v)) })} />
+              </label>
+              <label className="field">
+                Raid, viewers at least (0 = off)
+                <Num value={a.raidMin} min={0} onChange={(v) => patch(a.id, { raidMin: Math.max(0, Math.round(v)) })} />
+              </label>
+              <label className="field">
+                Hype train level (0 = off)
+                <Num value={a.hypeLevel} min={0} onChange={(v) => patch(a.id, { hypeLevel: Math.max(0, Math.round(v)) })} />
               </label>
               <label className="check">
                 <input type="checkbox" checked={a.onSub} onChange={(e) => patch(a.id, { onSub: e.target.checked })} />

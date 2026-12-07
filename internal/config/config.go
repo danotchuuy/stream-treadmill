@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -40,6 +41,32 @@ type Action struct {
 	BitsMin int  `json:"bitsMin"`
 	GiftMin int  `json:"giftMin"`
 	OnSub   bool `json:"onSub"`
+	// RaidMin: an incoming raid with at least this many viewers.
+	// HypeLevel: a hype train reaching exactly this level.
+	RaidMin   int `json:"raidMin"`
+	HypeLevel int `json:"hypeLevel"`
+}
+
+// ProgramStep is one stretch of an interval program.
+type ProgramStep struct {
+	DurationSec int     `json:"durationSec"`
+	SpeedKmh    float64 `json:"speedKmh"`
+	InclinePct  float64 `json:"inclinePct"`
+}
+
+// Program is a timed workout: the app sets each step's speed (and incline)
+// in turn. Like every command it stays inside the safety limits.
+type Program struct {
+	ID    string        `json:"id"`
+	Name  string        `json:"name"`
+	Steps []ProgramStep `json:"steps"`
+	// Rounds is how many times the steps run; 0 repeats until stopped.
+	Rounds int `json:"rounds"`
+	// SetIncline also commands each step's incline. Off for treadmills
+	// without a motorised incline.
+	SetIncline bool `json:"setIncline"`
+	// LockViewers hides and refuses viewer actions while the program runs.
+	LockViewers bool `json:"lockViewers"`
 }
 
 // Limits bound everything the app will ever ask the treadmill to do.
@@ -88,6 +115,14 @@ type Overlay struct {
 	ShowGoal      bool    `json:"showGoal"`
 	GoalDistanceM float64 `json:"goalDistanceM"`
 	GoalLabel     string  `json:"goalLabel"`
+	// ShowProgram shows the running interval program and its countdown.
+	ShowProgram bool `json:"showProgram"`
+	// ShowLeaderboard lists the viewers with the most actions this session.
+	ShowLeaderboard bool `json:"showLeaderboard"`
+	// AlertSound plays when a viewer action is announced: "off" or the
+	// name of a built-in sound. AlertVolume is 0..1.
+	AlertSound  string  `json:"alertSound"`
+	AlertVolume float64 `json:"alertVolume"`
 
 	// Style. Colours are "#rrggbb".
 	Layout            string  `json:"layout"` // "row" or "column"
@@ -105,11 +140,15 @@ type Overlay struct {
 	CustomCSS string `json:"customCss"`
 }
 
+// AlertSounds are the values Overlay.AlertSound may take.
+var AlertSounds = []string{"off", "chime", "blip", "bell", "arcade"}
+
 // DefaultOverlay is the look the overlay ships with.
 func DefaultOverlay() Overlay {
 	return Overlay{
 		ShowSpeed: true, ShowDistance: true, ShowIncline: true, ShowHeartRate: true,
 		ShowAlerts: true, ShowGoal: true, GoalLabel: "Goal",
+		ShowProgram: true, AlertSound: "off", AlertVolume: 0.6,
 		Layout: "row", FontFamily: "Segoe UI", Scale: 1,
 		TextColor: "#ffffff", LabelColor: "#a9b4c7",
 		BackgroundColor: "#0e1016", BackgroundOpacity: 0.78,
@@ -129,6 +168,8 @@ type Devices struct {
 	HRM       SavedDevice `json:"hrm"`
 	// AutoReconnect connects to both when the app starts.
 	AutoReconnect bool `json:"autoReconnect"`
+	// NoRetry turns off reconnecting by itself after a dropped connection.
+	NoRetry bool `json:"noRetry"`
 }
 
 type Twitch struct {
@@ -165,6 +206,13 @@ type Config struct {
 	// CloseToTray keeps the app running in the notification area when its
 	// window is closed.
 	CloseToTray bool `json:"closeToTray"`
+	// AppSound plays the alert sound in the app itself, for the person on
+	// the treadmill, whenever a viewer action lands.
+	AppSound bool      `json:"appSound"`
+	Programs []Program `json:"programs"`
+	// Hotkeys maps a command name (see package hotkey) to a system-wide
+	// key combination such as "Ctrl+Alt+P". Missing or empty means none.
+	Hotkeys map[string]string `json:"hotkeys"`
 }
 
 const DefaultPort = 47821
@@ -179,6 +227,13 @@ func Default() Config {
 		Limits:  Limits{MinSpeedKmh: 1 * kmPerMile, MaxSpeedKmh: 4 * kmPerMile, MinInclinePct: 0, MaxInclinePct: 6, CooldownSec: 10},
 		Overlay: DefaultOverlay(),
 		Profile: Profile{WeightKg: 75, MaxHeartRate: 180},
+		Programs: []Program{{
+			ID: "intervals", Name: "Walk intervals", Rounds: 4,
+			Steps: []ProgramStep{
+				{DurationSec: 180, SpeedKmh: 2.5 * kmPerMile},
+				{DurationSec: 60, SpeedKmh: 3.5 * kmPerMile},
+			},
+		}},
 		Actions: []Action{
 			{ID: "speed-up", Name: "Treadmill: speed up", Enabled: true, Type: SpeedDelta, Value: 0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 500},
 			{ID: "slow-down", Name: "Treadmill: slow down", Enabled: true, Type: SpeedDelta, Value: -0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 300},
@@ -234,6 +289,12 @@ func (s *Store) Get() Config {
 	defer s.mu.Unlock()
 	c := s.cfg
 	c.Actions = append([]Action(nil), s.cfg.Actions...)
+	c.Programs = make([]Program, len(s.cfg.Programs))
+	for i, p := range s.cfg.Programs {
+		p.Steps = append([]ProgramStep(nil), p.Steps...)
+		c.Programs[i] = p
+	}
+	c.Hotkeys = maps.Clone(s.cfg.Hotkeys)
 	return c
 }
 

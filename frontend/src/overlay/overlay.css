@@ -2,7 +2,8 @@
    font size set on .overlay-root; colours come from variables set there too.
    Class names are stable so they can be targeted from Custom CSS:
    .overlay-root, .overlay, .stat (also .stat-speed, .stat-heart, ...),
-   .label, .value, .unit, .goal, .bar, .bar-fill, .alerts, .alert */
+   .label, .value, .unit, .goal, .bar, .bar-fill, .alerts, .alert,
+   .program, .leaders */
 .overlay-root {
   display: inline-flex;
   flex-direction: column;
@@ -24,6 +25,8 @@
 
 .overlay .stat,
 .overlay-root .goal,
+.overlay-root .program,
+.overlay-root .leaders,
 .overlay-root .alert {
   border-radius: var(--ov-radius, 14px);
   background: var(--ov-bg, rgba(14, 16, 22, 0.78));
@@ -161,4 +164,53 @@
     opacity: 0;
     transform: translateY(0.6em);
   }
+}
+
+.overlay-root .program,
+.overlay-root .leaders {
+  min-width: 18em;
+  padding: 0.6em 1.1em 0.8em;
+}
+
+.overlay-root .program-now {
+  font-size: 1.7em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.overlay-root .program-next {
+  color: var(--ov-label, #a9b4c7);
+}
+
+.overlay-root .leaders ol {
+  margin: 0.3em 0 0;
+  padding: 0;
+  list-style: none;
+  counter-reset: place;
+}
+
+.overlay-root .leaders li {
+  display: flex;
+  gap: 0.6em;
+  font-size: 1.15em;
+  font-weight: 600;
+  counter-increment: place;
+}
+
+.overlay-root .leaders li::before {
+  content: counter(place) ".";
+  color: var(--ov-label, #a9b4c7);
+}
+
+.overlay-root .leader-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 14em;
+}
+
+.overlay-root .leader-count {
+  font-variant-numeric: tabular-nums;
 }

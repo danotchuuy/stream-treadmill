@@ -65,7 +65,7 @@ export function PlatformsTab({ state, config, setConfig, run }: TabProps) {
             <p className="hint">
               Commands: <code>{config.chatCommands.join(" ")}</code>.
               Replies are posted from your own account, at most once every ten seconds per command. Bits, gifted
-              subs and subscriptions can set off actions too; choose which on the Actions tab.
+              subs, subscriptions, raids and hype trains can set off actions too; choose which on the Actions tab.
             </p>
           </>
         ) : (

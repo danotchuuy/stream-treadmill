@@ -18,8 +18,12 @@ function DeviceCard(props: TabProps & { kind: "treadmill" | "hrm"; title: string
       <p className="status">
         <StatusDot status={device.status} />
         {device.status === "connected" && `Connected to ${device.name}`}
-        {device.status === "connecting" && `Connecting to ${device.name}…`}
-        {device.status === "disconnected" && "Not connected"}
+        {device.status === "connecting" &&
+          (device.retry > 0
+            ? `Connection lost. Reconnecting to ${device.name} (attempt ${device.retry})…`
+            : `Connecting to ${device.name}…`)}
+        {device.status === "disconnected" &&
+          (device.retry > 0 ? `Connection lost. Trying again shortly (attempt ${device.retry})` : "Not connected")}
       </p>
       {device.error && <p className="bad-text">{device.error}</p>}
       <div className="row">
@@ -41,6 +45,9 @@ function DeviceCard(props: TabProps & { kind: "treadmill" | "hrm"; title: string
               <button onClick={() => run(() => api("POST", "/api/devices/connect", { kind: "simulator" }))}>
                 Use simulated treadmill
               </button>
+            )}
+            {device.retry > 0 && (
+              <button onClick={() => run(() => api("POST", "/api/devices/disconnect", { kind }))}>Stop trying</button>
             )}
             {device.remembered && (
               <button className="link" onClick={() => run(() => api("POST", "/api/devices/forget", { kind }))}>
@@ -124,10 +131,20 @@ export function DevicesTab(props: TabProps) {
         />
         Reconnect to the remembered devices when the app starts
       </label>
+      <label className="check">
+        <input
+          type="checkbox"
+          checked={props.state.retryOnDrop}
+          onChange={(e) => props.run(() => api("POST", "/api/devices/retry", { enabled: e.target.checked }))}
+        />
+        Reconnect by itself when a connection drops
+      </label>
       <p className="hint">
         The app remembers the last treadmill and heart rate monitor it connected to. Reconnecting looks for the device
         by name, so it still works after a phone has changed its Bluetooth address; the device has to be on and
-        broadcasting. Connecting never moves the belt.
+        broadcasting. Connecting never moves the belt. After a dropped
+        connection the app keeps trying for about twenty minutes, a little less often each time; viewer rewards stay
+        hidden until the treadmill is back.
       </p>
       <p className="hint">
         Without a separate monitor, heart rate comes from the treadmill when it reports one (hand grips or a paired strap).
