@@ -53,6 +53,11 @@ func TestGuardAndRoutes(t *testing.T) {
 		{"form post", "POST", "/api/viewer-control", "enabled=true", map[string]string{"Content-Type": "application/x-www-form-urlencoded"}, 415},
 		{"json post", "POST", "/api/viewer-control", `{"enabled":true}`, json, 200},
 		{"bad limits", "PUT", "/api/config", `{"units":"metric","limits":{"minSpeedKmh":5,"maxSpeedKmh":2}}`, json, 400},
+		{"history", "GET", "/api/history", "", nil, 200},
+		{"history csv", "GET", "/api/history.csv", "", nil, 200},
+		{"history delete", "POST", "/api/history/delete", `{"id":1}`, json, 200},
+		{"autostart", "GET", "/api/autostart", "", nil, 200},
+		{"no window to show", "POST", "/api/window/show", `{}`, json, 400},
 	}
 	for _, c := range cases {
 		if got := do(c.method, c.path, c.body, c.hdr).Code; got != c.want {
@@ -68,6 +73,16 @@ func TestGuardAndRoutes(t *testing.T) {
 	bad := strings.Replace(cfg, `"textColor":"#ffffff"`, `"textColor":"red;}body{display:none"`, 1)
 	if bad == cfg || do("PUT", "/api/config", bad, json).Code != 400 {
 		t.Error("an invalid overlay colour was accepted")
+	}
+
+	for _, bad := range []string{
+		strings.Replace(cfg, `"heartRateLimit":0`, `"heartRateLimit":20`, 1),
+		strings.Replace(cfg, `"weightKg":75`, `"weightKg":0`, 1),
+		strings.Replace(cfg, `"goalDistanceM":0`, `"goalDistanceM":-5`, 1),
+	} {
+		if bad == cfg || do("PUT", "/api/config", bad, json).Code != 400 {
+			t.Errorf("an invalid setting was accepted: %.80s", bad)
+		}
 	}
 
 	// Credentials never leave through the config endpoint.

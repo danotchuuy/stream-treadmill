@@ -1,9 +1,20 @@
-import { api, distanceUnit, formatDuration, fromUserSpeed, speedUnit, toUserDistance, toUserSpeed } from "../api";
+import {
+  api,
+  distanceUnit,
+  elevationUnit,
+  formatDuration,
+  formatPace,
+  fromUserSpeed,
+  speedUnit,
+  toUserDistance,
+  toUserElevation,
+  toUserSpeed,
+} from "../api";
 import { Card, TabProps } from "./shared";
 
-function Tile({ label, value, unit }: { label: string; value: string; unit?: string }) {
+function Tile({ label, value, unit, tone }: { label: string; value: string; unit?: string; tone?: string }) {
   return (
-    <div className="tile">
+    <div className={tone ? `tile ${tone}` : "tile"}>
       <div className="tile-label">{label}</div>
       <div className="tile-value">
         {value}
@@ -13,13 +24,15 @@ function Tile({ label, value, unit }: { label: string; value: string; unit?: str
   );
 }
 
-export function Dashboard({ state, run }: TabProps) {
+export function Dashboard({ state, config, run }: TabProps) {
   const u = state.units;
   const connected = state.treadmill.status === "connected";
   const moving = state.speedKmh >= 0.5;
   const speedStep = fromUserSpeed(0.1, u);
   const nudgeSpeed = (d: number) => run(() => api("POST", "/api/treadmill/speed", { delta: d }));
   const nudgeIncline = (d: number) => run(() => api("POST", "/api/treadmill/incline", { delta: d }));
+  const goalM = config.overlay.goalDistanceM;
+  const goalPct = goalM > 0 ? Math.min(100, (state.distanceM / goalM) * 100) : 0;
 
   return (
     <>
@@ -27,10 +40,37 @@ export function Dashboard({ state, run }: TabProps) {
         <Tile label="Speed" value={toUserSpeed(state.speedKmh, u).toFixed(1)} unit={speedUnit(u)} />
         <Tile label="Incline" value={state.inclinePct.toFixed(1)} unit="%" />
         <Tile label="Session distance" value={toUserDistance(state.distanceM, u).toFixed(2)} unit={distanceUnit(u)} />
-        <Tile label="Heart rate" value={state.heartRate > 0 ? String(state.heartRate) : "–"} unit="bpm" />
+        <Tile
+          label={state.hrZone > 0 ? `Heart rate · zone ${state.hrZone}` : "Heart rate"}
+          value={state.heartRate > 0 ? String(state.heartRate) : "–"}
+          unit="bpm"
+          tone={state.hrZone > 0 ? `zone-${state.hrZone}` : undefined}
+        />
+        <Tile label="Calories" value={Math.round(state.caloriesKcal).toString()} unit="kcal" />
+        <Tile label="Pace" value={formatPace(state.speedKmh, u)} unit={`/${distanceUnit(u)}`} />
+        <Tile label="Climb" value={toUserElevation(state.elevationM, u).toFixed(0)} unit={elevationUnit(u)} />
         <Tile label="Moving time" value={formatDuration(state.movingSec)} />
         <Tile label="Total distance" value={toUserDistance(state.totalDistanceM, u).toFixed(1)} unit={distanceUnit(u)} />
       </div>
+
+      {goalM > 0 && (
+        <div className="goal-row">
+          <span>
+            {config.overlay.goalLabel || "Goal"}: {toUserDistance(state.distanceM, u).toFixed(2)} of{" "}
+            {toUserDistance(goalM, u).toFixed(2)} {distanceUnit(u)}
+            {goalPct >= 100 && " · reached!"}
+          </span>
+          <div className="meter">
+            <div className={goalPct >= 100 ? "meter-fill done" : "meter-fill"} style={{ width: `${goalPct}%` }} />
+          </div>
+        </div>
+      )}
+      {state.hrGuard && (
+        <p className="warn-text">
+          Heart rate guard: you’re at or above your limit of {config.limits.heartRateLimit} bpm, so viewers can’t
+          raise the speed or incline until it comes back down. Timed effects that made it harder were ended early.
+        </p>
+      )}
 
       {(!connected || state.hrm.status === "disconnected") && (
         <div className="row">
@@ -62,7 +102,7 @@ export function Dashboard({ state, run }: TabProps) {
       <Card
         title="Manual control"
         aside={
-          <button onClick={() => run(() => api("POST", "/api/session/reset"))}>Reset session distance and time</button>
+          <button onClick={() => run(() => api("POST", "/api/session/reset"))}>Reset session</button>
         }
       >
         <div className="row">
@@ -100,7 +140,8 @@ export function Dashboard({ state, run }: TabProps) {
         <p className="hint">
           Speed and incline changes stay inside the safety limits from Settings. Start begins at the treadmill’s own
           starting speed. Pause is for breaks: it halts the belt but keeps the treadmill’s session, and viewer rewards
-          are hidden until you resume. Only you can start, pause or stop the belt; viewers never can.
+          are hidden until you resume. Only you can start, pause or stop the belt; viewers never can. “Reset session”
+          files the session under History and zeroes its distance, time, calories and climb.
         </p>
       </Card>
 

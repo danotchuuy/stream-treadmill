@@ -13,6 +13,7 @@ import (
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
 	"github.com/danotchuuy/stream-treadmill/internal/ftms"
+	"github.com/danotchuuy/stream-treadmill/internal/history"
 	"github.com/danotchuuy/stream-treadmill/internal/kick"
 	"github.com/danotchuuy/stream-treadmill/internal/treadmill"
 	"github.com/danotchuuy/stream-treadmill/internal/twitch"
@@ -54,6 +55,16 @@ type State struct {
 	// TotalDistanceM is the lifetime total, kept across sessions.
 	TotalDistanceM float64 `json:"totalDistanceM"`
 	HeartRate      int     `json:"heartRate"`
+	// HRZone is the training zone, 1 to 5, or 0 without a heart rate.
+	HRZone int `json:"hrZone"`
+	// HRGuard is true while the heart rate is over the configured limit and
+	// viewers are barred from making the workout harder.
+	HRGuard bool `json:"hrGuard"`
+	// Session totals, reset together with the distance.
+	CaloriesKcal float64 `json:"caloriesKcal"`
+	ElevationM   float64 `json:"elevationM"` // climbed
+	// Alerts are recent viewer actions, for the overlay to announce.
+	Alerts []Alert `json:"alerts"`
 	// MovingSec is time spent with the belt moving this session.
 	MovingSec     float64 `json:"movingSec"`
 	ViewerControl bool    `json:"viewerControl"`
@@ -74,10 +85,11 @@ type State struct {
 }
 
 type App struct {
-	Store  *config.Store
-	Twitch *twitch.Client
-	Kick   *kick.Client
-	ble    *treadmill.BLE
+	Store   *config.Store
+	History *history.Store
+	Twitch  *twitch.Client
+	Kick    *kick.Client
+	ble     *treadmill.BLE
 
 	mu   sync.Mutex
 	st   State
@@ -92,13 +104,29 @@ type App struct {
 	haltSettled bool // ...and it has come to rest since
 	lastSample  time.Time
 	lastDevDist *float64
+	// Treadmills may split their data across packets, so once a machine has
+	// reported its own distance or energy, packets without it add nothing.
+	devDistSeen   bool
+	lastDevEnergy *int
+	devEnergySeen bool
+
+	sess     sessionStats
+	hrAbove  time.Time // when the heart rate first reached the limit
+	hrBelow  time.Time // when it first dropped back under it
+	alertSeq int64
+	chatLast map[string]time.Time
 
 	engine  engine
 	rewards rewardSync
 }
 
 func New(store *config.Store, kickRedirect string) *App {
-	a := &App{Store: store, ble: treadmill.NewBLE(), subs: map[chan struct{}]struct{}{}}
+	a := &App{Store: store, ble: treadmill.NewBLE(), subs: map[chan struct{}]struct{}{}, chatLast: map[string]time.Time{}}
+	hist, err := history.Open(store.Dir())
+	if err != nil {
+		diag.Printf("history: %v", err)
+	}
+	a.History = hist
 	a.st.Treadmill.Status, a.st.HRM.Status = "disconnected", "disconnected"
 	a.st.Twitch.State, a.st.Kick.State = "disconnected", "disconnected"
 	a.st.TotalDistanceM = store.Get().TotalDistanceM
@@ -108,9 +136,10 @@ func New(store *config.Store, kickRedirect string) *App {
 		Handle: func(id, title, user string) (bool, bool, string) {
 			return a.Redeem("twitch", id, title, user)
 		},
+		OnEvent: a.onTwitchEvent,
 		OnStatus: func(s twitch.Status) {
 			// The sign-in code is deliberately left out of the log.
-			diag.Printf("twitch: %s user=%q error=%q", s.State, s.User, s.Error)
+			diag.Printf("twitch: %s user=%q error=%q notice=%q", s.State, s.User, s.Error, s.Notice)
 			a.update(func(st *State) { st.Twitch = s })
 		},
 	}
@@ -144,6 +173,7 @@ func (a *App) Start() {
 // Close releases the Bluetooth devices.
 func (a *App) Close() {
 	a.saveTotal()
+	a.saveSession()
 	a.hideRewards()
 	a.DisconnectTreadmill()
 	a.DisconnectHRM()
@@ -189,6 +219,8 @@ func (a *App) Snapshot() State {
 	defer a.mu.Unlock()
 	s := a.st
 	s.Log = append([]LogEntry{}, a.st.Log...)
+	s.Alerts = append([]Alert{}, a.st.Alerts...)
+	s.HRZone = heartRateZone(s.HeartRate, cfg.Profile.MaxHeartRate)
 	s.Scan.Devices = append([]treadmill.Found{}, a.st.Scan.Devices...)
 	s.Units, s.Overlay = cfg.Units, cfg.Overlay
 	s.Treadmill.Remembered, s.HRM.Remembered = cfg.Devices.Treadmill.Name, cfg.Devices.HRM.Name
@@ -212,6 +244,7 @@ func (a *App) logLocked(e LogEntry) {
 // ---- devices ----
 
 func (a *App) onSample(gen int, s treadmill.Sample) {
+	cfg := a.Store.Get()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if gen != a.devGen {
@@ -240,9 +273,11 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 		a.st.InclinePct = *s.InclinePct
 		a.engine.inclineSeen = true
 	}
-	if a.st.SpeedKmh > 0.1 {
+	moving := a.st.SpeedKmh > 0.1
+	if moving {
 		a.st.MovingSec += dt
 	}
+
 	var walked float64
 	if s.DistanceM != nil {
 		// Add the machine's own distance deltas; a drop means it was reset.
@@ -250,17 +285,38 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 			walked = *s.DistanceM - *a.lastDevDist
 		}
 		d := *s.DistanceM
-		a.lastDevDist = &d
-	} else {
+		a.lastDevDist, a.devDistSeen = &d, true
+	} else if !a.devDistSeen {
 		walked = a.st.SpeedKmh / 3.6 * dt
 	}
 	a.st.DistanceM += walked
+	a.st.ElevationM += walked * max(a.st.InclinePct, 0) / 100
 	if !a.st.Treadmill.Simulated { // simulated walking does not count
 		a.st.TotalDistanceM += walked
 	}
+
+	// Calories: the machine's own count when it keeps one, else an estimate.
+	if s.EnergyKcal != nil && *s.EnergyKcal > 0 {
+		a.devEnergySeen = true
+	}
+	if a.devEnergySeen && !cfg.Profile.EstimateCalories {
+		if s.EnergyKcal != nil {
+			if a.lastDevEnergy != nil && *s.EnergyKcal >= *a.lastDevEnergy {
+				a.st.CaloriesKcal += float64(*s.EnergyKcal - *a.lastDevEnergy)
+			}
+			e := *s.EnergyKcal
+			a.lastDevEnergy = &e
+		}
+	} else {
+		a.st.CaloriesKcal += kcalPerSecond(a.st.SpeedKmh, a.st.InclinePct, cfg.Profile.WeightKg) * dt
+	}
+
 	// A dedicated heart rate monitor wins over the treadmill's hand grips.
 	if s.HeartRate != nil && a.hrm == nil {
-		a.st.HeartRate = *s.HeartRate
+		a.setHeartRateLocked(*s.HeartRate, cfg.Limits.HeartRateLimit)
+	}
+	if moving && dt > 0 {
+		a.sess.addLocked(now, dt, a.st.HeartRate, a.st.Treadmill.Simulated)
 	}
 	a.notifyLocked()
 }
@@ -270,7 +326,9 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	dev := a.dev
 	a.dev = nil
 	a.devGen++
-	a.lastSample, a.lastDevDist = time.Time{}, nil
+	a.lastSample, a.lastDevDist, a.devDistSeen = time.Time{}, nil, false
+	a.lastDevEnergy, a.devEnergySeen = nil, false
+	a.cancelRevertsLocked()
 	a.engine.reset()
 	if dev != nil || errMsg != "" {
 		diag.Printf("treadmill: disconnected %s", errMsg)
@@ -279,7 +337,7 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	a.st.SpeedKmh, a.st.InclinePct = 0, 0
 	a.st.Paused, a.halted = false, false
 	if a.hrm == nil {
-		a.st.HeartRate = 0
+		a.setHeartRateLocked(0, 0)
 	}
 	a.notifyLocked()
 	return dev
@@ -357,7 +415,7 @@ func (a *App) DisconnectHRM() {
 	a.hrm = nil
 	a.hrmGen++
 	a.st.HRM = DeviceState{Status: "disconnected"}
-	a.st.HeartRate = 0
+	a.setHeartRateLocked(0, 0)
 	a.notifyLocked()
 	a.mu.Unlock()
 	if h != nil {
@@ -380,9 +438,10 @@ func (a *App) connectHRM(address, name string, reconnect bool) {
 	go func() {
 		h, err := a.ble.ConnectHeartRate(address, name, reconnect,
 			func(bpm int) {
+				limit := a.Store.Get().Limits.HeartRateLimit
 				a.mu.Lock()
 				if gen == a.hrmGen {
-					a.st.HeartRate = bpm
+					a.setHeartRateLocked(bpm, limit)
 					a.notifyLocked()
 				}
 				a.mu.Unlock()
@@ -393,7 +452,7 @@ func (a *App) connectHRM(address, name string, reconnect bool) {
 					a.hrm = nil
 					a.hrmGen++
 					a.st.HRM = DeviceState{Status: "disconnected", Error: err.Error()}
-					a.st.HeartRate = 0
+					a.setHeartRateLocked(0, 0)
 					a.notifyLocked()
 				}
 				a.mu.Unlock()
@@ -506,10 +565,15 @@ func (a *App) Scan(kind string) error {
 	return nil
 }
 
-// ResetSession zeroes this session's distance and time. The lifetime total
-// is not affected.
+// ResetSession files the current session in the history and starts a new
+// one with distance, time, calories and climb at zero. The lifetime total is
+// not affected.
 func (a *App) ResetSession() {
-	a.update(func(st *State) { st.DistanceM, st.MovingSec = 0, 0 })
+	a.saveSession()
+	a.update(func(st *State) {
+		st.DistanceM, st.MovingSec, st.CaloriesKcal, st.ElevationM = 0, 0, 0, 0
+		a.sess = sessionStats{}
+	})
 }
 
 // ResetTotal zeroes the lifetime distance.
@@ -536,6 +600,7 @@ func (a *App) saveTotal() {
 func (a *App) totalLoop() {
 	for range time.Tick(30 * time.Second) {
 		a.saveTotal()
+		a.saveSession()
 	}
 }
 

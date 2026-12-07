@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api, openExternal, PlatformStatus } from "../api";
+import { api, Config, openExternal, PlatformStatus } from "../api";
 import { Card, StatusDot, TabProps } from "./shared";
 
 function StatusLine({ name, s }: { name: string; s: PlatformStatus }) {
@@ -17,11 +17,12 @@ function StatusLine({ name, s }: { name: string; s: PlatformStatus }) {
         {text[s.state]}
       </p>
       {s.error && <p className="bad-text">{s.error}</p>}
+      {s.notice && <p className="warn-text">{s.notice}</p>}
     </>
   );
 }
 
-export function PlatformsTab({ state, config, run }: TabProps) {
+export function PlatformsTab({ state, config, setConfig, run }: TabProps) {
   const [twitchId, setTwitchId] = useState(config.twitch.clientId);
   const [kickId, setKickId] = useState(config.kick.clientId);
   const [kickSecret, setKickSecret] = useState("");
@@ -44,7 +45,29 @@ export function PlatformsTab({ state, config, run }: TabProps) {
           </div>
         )}
         {signedIn(tw) ? (
-          <button onClick={() => run(() => api("POST", "/api/twitch/logout"))}>Disconnect Twitch</button>
+          <>
+            <div className="row">
+              <label className="check">
+                <input
+                  type="checkbox"
+                  checked={config.chat.enabled}
+                  onChange={(e) =>
+                    run(async () =>
+                      setConfig(await api<Config>("PUT", "/api/config", { ...config, chat: { enabled: e.target.checked } })),
+                    )
+                  }
+                />
+                Answer chat commands
+              </label>
+              <span className="grow" />
+              <button onClick={() => run(() => api("POST", "/api/twitch/logout"))}>Disconnect Twitch</button>
+            </div>
+            <p className="hint">
+              Commands: <code>{config.chatCommands.join(" ")}</code>.
+              Replies are posted from your own account, at most once every ten seconds per command. Bits, gifted
+              subs and subscriptions can set off actions too; choose which on the Actions tab.
+            </p>
+          </>
         ) : (
           <>
             <div className="row">

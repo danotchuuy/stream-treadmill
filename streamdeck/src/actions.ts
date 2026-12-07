@@ -51,6 +51,14 @@ function duration(sec: number): string {
   return h > 0 ? `${h}:${pad(Math.floor((s % 3600) / 60))}` : `${Math.floor(s / 60)}:${pad(s % 60)}`;
 }
 
+/** Minutes and seconds per mile or kilometre; "–" when hardly moving. */
+function pace(s: AppState): string {
+  const speed = toUserSpeed(s.speedKmh, s);
+  if (speed < 0.3) return "–";
+  const sec = Math.round(3600 / speed);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
 function speedNudge(id: string, sign: 1 | -1): Definition {
   return {
     id,
@@ -150,6 +158,14 @@ const definitions: Definition[] = [
   {
     id: "stat-time",
     face: (s) => ({ label: "Time", value: duration(s.movingSec), detail: "moving" }),
+  },
+  {
+    id: "stat-calories",
+    face: (s) => ({ label: "Calories", value: Math.round(s.caloriesKcal ?? 0).toString(), detail: "kcal" }),
+  },
+  {
+    id: "stat-pace",
+    face: (s) => ({ label: "Pace", value: pace(s), detail: `/${distanceUnit(s)}` }),
   },
 ];
 

@@ -29,6 +29,7 @@ func (a *App) actionStatusLocked(act config.Action, limits config.Limits) Action
 		return no("the treadmill is not connected")
 	}
 	c, err := describe(act)
+	c.guarded = true
 	if err == nil {
 		_, _, err = a.planLocked(c, limits, a.dev.Info())
 	}

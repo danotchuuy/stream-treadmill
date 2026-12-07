@@ -1,7 +1,8 @@
 # Stream Treadmill
 
 A Windows app that lets Twitch and Kick viewers redeem channel rewards to change the speed or incline of a
-Bluetooth treadmill, with a web overlay for OBS showing speed, distance, incline and heart rate.
+Bluetooth treadmill, with a web overlay for OBS showing speed, distance, incline, heart rate, calories and more.
+On Twitch, bits, gifted subs and subscriptions can set off the same actions, and the app can answer chat commands.
 
 - **Backend:** Go. Talks to the treadmill over Bluetooth LE using the standard Fitness Machine Service (FTMS),
   listens for redemptions, and serves a local web server on `127.0.0.1:47821`.
@@ -20,8 +21,9 @@ GOOS=windows GOARCH=amd64 go build -tags desktop,production \
   -o StreamTreadmill.exe .
 ```
 
-The icon and Windows manifest come from the committed `rsrc_windows_amd64.syso`. To change the icon, edit
-`build/appicon.svg`, export it to `build/appicon.png` (1024 px), and run `go run ./cmd/mkwinres`. `wails build` is not
+The icon and Windows manifest come from the committed `rsrc_windows_amd64.syso`, and the notification area icon from
+`build/windows/icon.ico`. To change the icon, edit `build/appicon.svg`, export it to `build/appicon.png` (1024 px),
+and run `go run ./cmd/mkwinres`, which writes both. `wails build` is not
 used: it generates its own resource file, which collides with this one.
 
 ## Develop
@@ -49,18 +51,32 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
 4. **Actions:** edit the actions, save, and press **Create reward** for each platform. The app keeps a reward it
    created in step with the action: it is shown to viewers only while it would work (viewer control on, action
    enabled, treadmill connected and not already at that limit), its cooldown is set on Twitch, and it is refunded
-   automatically when an action is refused. All of them are hidden when the app closes. Rewards you create by hand also work if the title matches the
-   action name, but are not refunded on Twitch.
+   automatically when an action is refused. All of them are hidden when the app closes. Rewards you create by hand
+   also work if the title matches the action name, but are not refunded on Twitch. On Twitch each action can also
+   be set off by a cheer of at least so many bits, by so many gifted subs at once, or by any subscription. For bits
+   and gifts the action with the highest threshold the amount reaches is the one that runs. These follow the same
+   safety rules as rewards but cannot be refunded.
 5. **OBS:** add a Browser source pointing at `http://127.0.0.1:47821/overlay`. The Overlay tab chooses what it shows
-   (speed, session distance, incline, heart rate, moving time, lifetime distance) and how it looks (layout, font,
-   size, colours, opacity, corners, spacing, plus optional custom CSS), with a live preview. OBS updates when you save.
-6. Turn **Viewer control** on when you are ready. It is off every time the app starts.
+   (speed, pace, session distance, incline, climb, heart rate, calories, moving time, lifetime distance) and how it
+   looks (layout, font, size, colours, opacity, corners, spacing, plus optional custom CSS), with a live preview. It
+   can also announce each viewer action with a countdown until a timed one is undone, show a progress bar towards a
+   distance goal, and colour the heart rate by zone. OBS updates when you save.
+6. **Settings:** enter your weight (for the calorie estimate) and maximum heart rate (for the zones), and
+   optionally a heart rate limit, start with Windows, and keep running in the notification area.
+7. Turn **Viewer control** on when you are ready. It is off every time the app starts.
+
+**Chat commands** (Twitch, off by default; Platforms tab): `!treadmill`, `!speed`, `!incline`, `!pace`, `!distance`
+(also `!miles`, `!km`), `!calories`, `!heartrate` (also `!hr`). Replies come from your own account, at most once
+every ten seconds per command.
+
+A Twitch sign-in made before version 0.2.0 lacks the permissions for bits, subscriptions and chat. Rewards keep
+working; the Platforms tab says to disconnect and connect again to enable the rest.
 
 ## Stream Deck plugin
 
 `streamdeck/` holds a plugin for Elgato Stream Deck (software 7.1 or newer). Install it by double-clicking
 `com.danotchuuy.stream-treadmill.streamDeckPlugin` from a release. It needs the desktop app running, and app version
-0.1.6 or newer.
+0.1.6 or newer (0.2.0 for the Calories key).
 
 | Key | What it does |
 | --- | --- |
@@ -69,7 +85,7 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
 | Speed Dial, Incline Dial | Stream Deck + dials: turn to change, with the value and a bar on the touch strip. Pressing the speed dial starts or pauses the belt |
 | Speed Up / Down, Incline Up / Down | One step per press (step size is set per key), inside the safety limits |
 | Viewer Control | Toggles viewer redemptions and shows ON or OFF |
-| Show Speed, Incline, Heart Rate, Distance, Moving Time | Live readouts |
+| Show Speed, Incline, Heart Rate, Distance, Moving Time, Calories, Pace | Live readouts |
 
 A key flashes its alert symbol when the app refuses a press, for example at a safety limit. When the desktop app is
 closed, keys show "app closed".
@@ -91,6 +107,9 @@ Someone is standing on the machine, so the app is conservative:
 - A global gap between viewer actions plus a per-action cooldown prevent pile-ups. Refused redemptions are refunded
   where the platform allows it.
 - Redemptions that were already waiting on Kick when the app connected are ignored rather than replayed.
+- With a heart rate limit set, once your heart rate has been at or above it for five seconds, viewers cannot raise
+  the speed or incline (those rewards are hidden and refused) and timed effects that made it harder are undone
+  early. This clears when it has stayed five beats under the limit for twenty seconds. Your own controls are exempt.
 - The local API accepts requests only from the app's own pages (origin and host checks), so other websites open in
   your browser cannot move the treadmill.
 
@@ -107,6 +126,8 @@ Keep the treadmill's safety key attached. The physical controls always work alon
 | `internal/core` | Live state, action engine, safety rules |
 | `internal/twitch` | Device-code sign-in and EventSub WebSocket |
 | `internal/kick` | OAuth + PKCE sign-in and redemption polling |
+| `internal/history` | Past sessions (`history.json`) and the CSV export |
+| `internal/autostart` | Start with Windows (per-user Run registry key) |
 | `internal/server` | Local HTTP API, live state stream (SSE), static pages |
 | `frontend` | Control panel (`index.html`) and overlay (`overlay.html`) |
 | `streamdeck` | Stream Deck plugin (Node, Elgato SDK) |
@@ -124,9 +145,18 @@ Notes:
 - The last treadmill and heart rate monitor are remembered. "Reconnect" on the Dashboard or Devices tab finds them
   by name without a manual scan (phones change their Bluetooth address every few minutes), and an option on the
   Devices tab reconnects both when the app starts.
-- Distance is tracked two ways: the session distance, cleared by "Reset session distance and time" on the Dashboard,
-  and a lifetime total that is saved every 30 seconds and survives restarts (reset under Settings). Walking on the
-  simulated treadmill does not count towards the total.
+- Distance is tracked two ways: the session distance, cleared by "Reset session" on the Dashboard, and a lifetime
+  total that is saved every 30 seconds and survives restarts (reset under Settings). Walking on the simulated
+  treadmill does not count towards the total.
+- A session runs from the first step to "Reset session" or to the app closing. Sessions of 50 m or more are kept in
+  `history.json` beside the config (saved every 30 seconds while walking) and listed on the History tab, which can
+  export them as CSV.
+- Calories use the treadmill's own count when it reports one. Otherwise, or when told to in Settings, they are
+  estimated from speed, incline and body weight with the ACSM walking and running equations. Climb is distance
+  times incline, counting uphill only.
+- Bits, subscription and chat features are Twitch-only: Kick offers those events only through public webhooks.
+- With "keep running in the notification area" on, closing the window hides it and the tray icon brings it back;
+  starting the app a second time also just shows the running one.
 - Settings → Diagnostics shows a log of every Bluetooth, Twitch and Kick step (also saved as `diagnostics.log` beside
   the config, and served at `GET /api/diagnostics`). It holds device names and addresses and channel names, but no
   tokens or sign-in codes.

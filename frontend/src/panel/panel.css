@@ -426,3 +426,59 @@ input[type="color"] {
 .diag.css {
   height: 120px;
 }
+
+.warn-text {
+  color: var(--busy);
+}
+
+.row.tight {
+  margin: 0;
+}
+
+/* Heart rate zones on the Dashboard tile, easy to all-out. */
+.tile.zone-1 .tile-value { color: #8ab4f8; }
+.tile.zone-2 .tile-value { color: #3ecf8e; }
+.tile.zone-3 .tile-value { color: #f5d142; }
+.tile.zone-4 .tile-value { color: #ff9f43; }
+.tile.zone-5 .tile-value { color: #ff5b5b; }
+
+.goal-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-bottom: 16px;
+  color: var(--muted);
+}
+
+.meter {
+  flex: 1;
+  height: 8px;
+  border-radius: 8px;
+  background: var(--panel-2);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  border-radius: 8px;
+  background: var(--accent);
+}
+
+.meter-fill.done {
+  background: var(--good);
+}
+
+.history th {
+  padding: 6px 10px 6px 0;
+  text-align: left;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.history tfoot td {
+  font-weight: 600;
+}
+
+.history .tag {
+  margin-left: 8px;
+}

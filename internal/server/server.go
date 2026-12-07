@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/danotchuuy/stream-treadmill/internal/autostart"
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/core"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
@@ -32,6 +33,8 @@ type Server struct {
 	Assets fs.FS
 	// Update is the self-updater; nil disables the update endpoints.
 	Update *update.Manager
+	// OnShow brings the desktop window to the front; nil when there is none.
+	OnShow func()
 }
 
 func (s *Server) hosts() []string {
@@ -128,7 +131,13 @@ type publicConfig struct {
 	Limits  config.Limits   `json:"limits"`
 	Overlay config.Overlay  `json:"overlay"`
 	Actions []config.Action `json:"actions"`
-	Twitch  struct {
+	Profile config.Profile  `json:"profile"`
+	Chat    config.Chat     `json:"chat"`
+	// CloseToTray keeps the app in the notification area when the window closes.
+	CloseToTray bool `json:"closeToTray"`
+	// ChatCommands lists the commands the app answers; read-only.
+	ChatCommands []string `json:"chatCommands"`
+	Twitch       struct {
 		ClientID string `json:"clientId"`
 	} `json:"twitch"`
 	Kick struct {
@@ -141,7 +150,10 @@ type publicConfig struct {
 
 func (s *Server) publicConfig() publicConfig {
 	c := s.App.Store.Get()
-	p := publicConfig{Units: c.Units, Limits: c.Limits, Overlay: c.Overlay, Actions: c.Actions}
+	p := publicConfig{
+		Units: c.Units, Limits: c.Limits, Overlay: c.Overlay, Actions: c.Actions,
+		Profile: c.Profile, Chat: c.Chat, CloseToTray: c.CloseToTray, ChatCommands: core.ChatCommands(),
+	}
 	if p.Actions == nil {
 		p.Actions = []config.Action{}
 	}
@@ -172,6 +184,12 @@ func validate(c *config.Config) error {
 	if l.CooldownSec < 0 {
 		return errors.New("cooldown cannot be negative")
 	}
+	if l.HeartRateLimit != 0 && (l.HeartRateLimit < 60 || l.HeartRateLimit > 230) {
+		return errors.New("the heart rate limit must be between 60 and 230 bpm, or 0 to turn it off")
+	}
+	if p := c.Profile; p.WeightKg < 20 || p.WeightKg > 300 || p.MaxHeartRate < 100 || p.MaxHeartRate > 230 {
+		return errors.New("weight must be 20 to 300 kg (44 to 660 lb) and maximum heart rate 100 to 230 bpm")
+	}
 	if err := validateOverlay(&c.Overlay); err != nil {
 		return err
 	}
@@ -189,8 +207,8 @@ func validate(c *config.Config) error {
 		default:
 			return fmt.Errorf("action %q has an unknown type", a.Name)
 		}
-		if a.DurationSec < 0 || a.CooldownSec < 0 || a.Cost < 0 {
-			return fmt.Errorf("action %q has a negative duration, cooldown or cost", a.Name)
+		if a.DurationSec < 0 || a.CooldownSec < 0 || a.Cost < 0 || a.BitsMin < 0 || a.GiftMin < 0 {
+			return fmt.Errorf("action %q has a negative duration, cooldown, cost or trigger amount", a.Name)
 		}
 	}
 	return nil
@@ -220,6 +238,8 @@ func validateOverlay(o *config.Overlay) error {
 		return errors.New("overlay corner radius and spacing must be between 0 and 80")
 	case len(o.CustomCSS) > 20000:
 		return errors.New("overlay custom CSS is limited to 20,000 characters")
+	case o.GoalDistanceM < 0 || o.GoalDistanceM > 1e6, len(o.GoalLabel) > 40:
+		return errors.New("the goal must be between 0 and 1000 km, with a caption of at most 40 characters")
 	}
 	return nil
 }
@@ -260,12 +280,16 @@ func (s *Server) Handler() http.Handler {
 		if err := readJSON(r, &in); err != nil {
 			return err
 		}
-		next := config.Config{Units: in.Units, Limits: in.Limits, Overlay: in.Overlay, Actions: in.Actions}
+		next := config.Config{
+			Units: in.Units, Limits: in.Limits, Overlay: in.Overlay, Actions: in.Actions,
+			Profile: in.Profile, Chat: in.Chat, CloseToTray: in.CloseToTray,
+		}
 		if err := validate(&next); err != nil {
 			return err
 		}
 		err := app.Store.Update(func(c *config.Config) {
 			c.Units, c.Limits, c.Overlay, c.Actions = next.Units, next.Limits, next.Overlay, next.Actions
+			c.Profile, c.Chat, c.CloseToTray = next.Profile, next.Chat, next.CloseToTray
 		})
 		if err != nil {
 			return err
@@ -292,6 +316,57 @@ func (s *Server) Handler() http.Handler {
 	handle("POST /api/total/reset", func(w http.ResponseWriter, r *http.Request) error {
 		app.ResetTotal()
 		return ok(w)
+	})
+
+	// Past sessions. The one in progress is included once it is long enough.
+	handle("GET /api/history", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, http.StatusOK, app.History.List())
+		return nil
+	})
+	handle("POST /api/history/delete", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			ID int64 `json:"id"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.History.Delete(in.ID); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	// A spreadsheet of the history, opened in the system browser to download.
+	handle("GET /api/history.csv", func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", `attachment; filename="stream-treadmill-history.csv"`)
+		w.Header().Set("Cache-Control", "no-store")
+		return app.History.WriteCSV(w)
+	})
+
+	// Used by a second launch of the app to surface the one already running.
+	handle("POST /api/window/show", func(w http.ResponseWriter, r *http.Request) error {
+		if s.OnShow == nil {
+			return errors.New("this copy of the app has no window")
+		}
+		s.OnShow()
+		return ok(w)
+	})
+	handle("GET /api/autostart", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, http.StatusOK, autostart.Get())
+		return nil
+	})
+	handle("POST /api/autostart", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := autostart.Set(in.Enabled); err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, autostart.Get())
+		return nil
 	})
 
 	type deviceReq struct {

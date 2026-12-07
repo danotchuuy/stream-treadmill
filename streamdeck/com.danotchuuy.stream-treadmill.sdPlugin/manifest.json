@@ -1,6 +1,6 @@
 {
   "Name": "Stream Treadmill",
-  "Version": "0.2.0.0",
+  "Version": "0.3.0.0",
   "Author": "DanotChuuy",
   "Actions": [
     {
@@ -211,6 +211,38 @@
       "States": [
         {
           "Image": "imgs/actions/stat-time/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Calories",
+      "UUID": "com.danotchuuy.stream-treadmill.stat-calories",
+      "Icon": "imgs/actions/stat-calories/icon",
+      "Tooltip": "Shows the calories burned this session.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stat-calories/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show Pace",
+      "UUID": "com.danotchuuy.stream-treadmill.stat-pace",
+      "Icon": "imgs/actions/stat-pace/icon",
+      "Tooltip": "Shows the current pace per mile or kilometre.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/stat-pace/key",
           "ShowTitle": false
         }
       ]

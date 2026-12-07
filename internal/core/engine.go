@@ -34,25 +34,69 @@ type engine struct {
 	speed       *target
 	incline     *target
 	inclineSeen bool // telemetry has reported an incline on this connection
-	timers      map[*time.Timer]struct{}
+	reverts     map[*revert]struct{}
+}
+
+// revert is a pending timed undo of an action.
+type revert struct {
+	timer   *time.Timer
+	undo    change
+	gen     int
+	name    string
+	harder  bool // the action raised the speed or the incline
+	alertID int64
 }
 
 func (e *engine) init() {
 	e.lastBy = map[string]time.Time{}
-	e.timers = map[*time.Timer]struct{}{}
+	e.reverts = map[*revert]struct{}{}
 }
 
-// cancelReverts stops every pending timed undo.
-func (e *engine) cancelReverts() {
-	for t := range e.timers {
-		t.Stop()
+// cancelRevertsLocked drops every pending timed undo, leaving the treadmill
+// as it is, and ends the matching countdowns on the overlay.
+func (a *App) cancelRevertsLocked() {
+	for r := range a.engine.reverts {
+		r.timer.Stop()
 	}
-	clear(e.timers)
+	clear(a.engine.reverts)
+	now := time.Now().UnixMilli()
+	for i := range a.st.Alerts {
+		if a.st.Alerts[i].EndsMs > now {
+			a.st.Alerts[i].EndsMs = now
+		}
+	}
 }
 
 func (e *engine) reset() {
-	e.cancelReverts()
 	e.speed, e.incline, e.inclineSeen = nil, nil, false
+}
+
+// fireRevert carries out a timed undo, when its time is up or early because
+// the heart rate guard tripped. It does nothing if the undo was cancelled.
+func (a *App) fireRevert(r *revert, message string) {
+	a.mu.Lock()
+	_, live := a.engine.reverts[r]
+	delete(a.engine.reverts, r)
+	a.mu.Unlock()
+	if !live {
+		return
+	}
+	a.engine.cmdMu.Lock()
+	_, err := a.apply(r.undo, r.gen)
+	a.engine.cmdMu.Unlock()
+	e := LogEntry{Platform: "timer", Action: r.name, OK: err == nil, Message: message}
+	if err != nil {
+		e.Message = "could not undo: " + err.Error()
+	}
+	a.update(func(st *State) {
+		now := time.Now().UnixMilli()
+		for i := range st.Alerts {
+			if st.Alerts[i].ID == r.alertID && st.Alerts[i].EndsMs > now {
+				st.Alerts[i].EndsMs = now
+			}
+		}
+		a.logLocked(e)
+	})
 }
 
 // clampTo limits v to the configured limits and, when the machine reported
@@ -74,6 +118,10 @@ type change struct {
 	// needMoving refuses speed changes while the belt is stopped, so nothing
 	// but the person on the treadmill ever starts it.
 	needMoving bool
+	// guarded changes are refused while the heart rate guard is tripped, if
+	// they would make the workout harder. Viewer actions are guarded; the
+	// operator's own controls and timed undos are not.
+	guarded bool
 }
 
 // apply carries out one change against the connected treadmill and returns
@@ -154,6 +202,9 @@ func (a *App) planLocked(c change, limits config.Limits, info treadmill.Info) (b
 	if math.Abs(want-base) < 0.05 {
 		return 0, 0, errors.New("already at the limit")
 	}
+	if c.guarded && a.st.HRGuard && want > base {
+		return 0, 0, errors.New("your heart rate is above the limit")
+	}
 	return base, want, nil
 }
 
@@ -206,7 +257,7 @@ func (a *App) beltCommand(name string) error {
 	a.mu.Lock()
 	dev := a.dev
 	if name != "Start treadmill" {
-		a.engine.cancelReverts()
+		a.cancelRevertsLocked()
 	}
 	a.engine.speed = nil // the treadmill picks its own speed from here
 	a.mu.Unlock()
@@ -242,7 +293,7 @@ func (a *App) SetViewerControl(on bool) {
 	a.update(func(st *State) {
 		st.ViewerControl = on
 		if !on {
-			a.engine.cancelReverts()
+			a.cancelRevertsLocked()
 		}
 	})
 }
@@ -265,7 +316,7 @@ func describe(act config.Action) (change, error) {
 
 // run executes an action. viewer is false for the operator's Test button,
 // which skips the arming and cooldown checks but none of the safety ones.
-func (a *App) run(act config.Action, viewer bool) error {
+func (a *App) run(act config.Action, viewer bool, platform, user string) error {
 	a.engine.cmdMu.Lock()
 	defer a.engine.cmdMu.Unlock()
 
@@ -273,6 +324,7 @@ func (a *App) run(act config.Action, viewer bool) error {
 	if err != nil {
 		return err
 	}
+	c.guarded = viewer
 	if viewer {
 		limits := a.Store.Get().Limits
 		now := time.Now()
@@ -306,29 +358,24 @@ func (a *App) run(act config.Action, viewer bool) error {
 		a.engine.lastAny = time.Now()
 		a.engine.lastBy[act.ID] = a.engine.lastAny
 	}
+	now := time.Now()
+	alert := Alert{
+		AtMs: now.UnixMilli(), Platform: platform, User: user, Action: act.Name,
+		Incline: c.incline, Applied: applied, DurationSec: act.DurationSec,
+	}
 	if act.DurationSec > 0 {
-		gen := a.devGen
-		// needMoving: an undo must never restart a belt stopped meanwhile.
-		undo := change{incline: c.incline, delta: true, value: -applied, needMoving: true}
-		var t *time.Timer
-		t = time.AfterFunc(time.Duration(act.DurationSec)*time.Second, func() {
-			a.mu.Lock()
-			_, live := a.engine.timers[t]
-			delete(a.engine.timers, t)
-			a.mu.Unlock()
-			if !live {
-				return
-			}
-			a.engine.cmdMu.Lock()
-			_, err := a.apply(undo, gen)
-			a.engine.cmdMu.Unlock()
-			e := LogEntry{Platform: "timer", Action: act.Name, OK: err == nil, Message: "effect ended"}
-			if err != nil {
-				e.Message = "could not undo: " + err.Error()
-			}
-			a.update(func(*State) { a.logLocked(e) })
-		})
-		a.engine.timers[t] = struct{}{}
+		d := time.Duration(act.DurationSec) * time.Second
+		alert.EndsMs = now.Add(d).UnixMilli()
+	}
+	alert.ID = a.addAlertLocked(alert)
+	if act.DurationSec > 0 {
+		r := &revert{
+			// needMoving: an undo must never restart a belt stopped meanwhile.
+			undo: change{incline: c.incline, delta: true, value: -applied, needMoving: true},
+			gen:  a.devGen, name: act.Name, harder: applied > 0, alertID: alert.ID,
+		}
+		r.timer = time.AfterFunc(time.Duration(act.DurationSec)*time.Second, func() { a.fireRevert(r, "effect ended") })
+		a.engine.reverts[r] = struct{}{}
 	}
 	return nil
 }
@@ -371,7 +418,7 @@ func (a *App) TestAction(id string) error {
 }
 
 func (a *App) runLogged(act config.Action, viewer bool, platform, user string) error {
-	err := a.run(act, viewer)
+	err := a.run(act, viewer, platform, user)
 	e := LogEntry{Platform: platform, User: user, Action: act.Name, OK: err == nil, Message: "done"}
 	if err != nil {
 		e.Message = err.Error()

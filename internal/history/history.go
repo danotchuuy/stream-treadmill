@@ -1,0 +1,149 @@
+// Package history keeps a record of past treadmill sessions in history.json
+// next to the settings file.
+package history
+
+import (
+	"encoding/csv"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+)
+
+// maxSessions bounds the file; the oldest sessions are dropped beyond it.
+const maxSessions = 2000
+
+// Session is one stretch of walking, from the first step after a reset (or
+// after the app started) to the next reset (or the app closing).
+type Session struct {
+	// ID is the start time in Unix milliseconds.
+	ID           int64     `json:"id"`
+	Start        time.Time `json:"start"`
+	End          time.Time `json:"end"`
+	DistanceM    float64   `json:"distanceM"`
+	MovingSec    float64   `json:"movingSec"`
+	CaloriesKcal float64   `json:"caloriesKcal"`
+	ElevationM   float64   `json:"elevationM"`
+	AvgHeartRate int       `json:"avgHeartRate"` // 0 when there was no monitor
+	MaxHeartRate int       `json:"maxHeartRate"`
+	// Simulated sessions used the built-in simulator for some or all of it.
+	Simulated bool `json:"simulated"`
+}
+
+type Store struct {
+	mu       sync.Mutex
+	path     string // empty: memory only
+	sessions []Session
+}
+
+// Open loads the history from dir. A missing file is an empty history. On any
+// other error the returned store still works, starting empty, and the error
+// says why the old history could not be read.
+func Open(dir string) (*Store, error) {
+	s := &Store{path: filepath.Join(dir, "history.json")}
+	b, err := os.ReadFile(s.path)
+	if os.IsNotExist(err) {
+		return s, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(b, &s.sessions)
+	}
+	if err != nil {
+		// Keep the unreadable file rather than overwrite it on the next save.
+		_ = os.Rename(s.path, s.path+".broken")
+		s.sessions = nil
+		return s, fmt.Errorf("session history could not be read and was set aside: %w", err)
+	}
+	return s, nil
+}
+
+func (s *Store) saveLocked() error {
+	if s.path == "" {
+		return nil
+	}
+	b, err := json.MarshalIndent(s.sessions, "", " ")
+	if err != nil {
+		return err
+	}
+	tmp := s.path + ".tmp"
+	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, s.path)
+}
+
+// Upsert adds a session, or replaces the one with the same ID. A session in
+// progress is saved this way again and again as it grows.
+func (s *Store) Upsert(x Session) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.sessions, func(o Session) bool { return o.ID == x.ID })
+	if i >= 0 {
+		if s.sessions[i] == x {
+			return nil
+		}
+		s.sessions[i] = x
+	} else {
+		s.sessions = append(s.sessions, x)
+		if len(s.sessions) > maxSessions {
+			s.sessions = s.sessions[len(s.sessions)-maxSessions:]
+		}
+	}
+	return s.saveLocked()
+}
+
+// Delete removes one session.
+func (s *Store) Delete(id int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessions = slices.DeleteFunc(s.sessions, func(o Session) bool { return o.ID == id })
+	return s.saveLocked()
+}
+
+// List returns the sessions, newest first.
+func (s *Store) List() []Session {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := slices.Clone(s.sessions)
+	slices.SortFunc(out, func(a, b Session) int { return b.Start.Compare(a.Start) })
+	if out == nil {
+		out = []Session{}
+	}
+	return out
+}
+
+// WriteCSV writes the history as a spreadsheet, newest first, with distances
+// in both kilometres and miles.
+func (s *Store) WriteCSV(w io.Writer) error {
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{
+		"start", "end", "moving_minutes", "distance_km", "distance_mi", "avg_speed_kmh", "avg_speed_mph",
+		"calories_kcal", "climb_m", "climb_ft", "avg_heart_rate", "max_heart_rate", "simulated",
+	})
+	f := func(v float64, prec int) string { return fmt.Sprintf("%.*f", prec, v) }
+	hr := func(v int) string {
+		if v <= 0 {
+			return ""
+		}
+		return fmt.Sprint(v)
+	}
+	for _, x := range s.List() {
+		km := x.DistanceM / 1000
+		var kmh float64
+		if x.MovingSec > 0 {
+			kmh = km / (x.MovingSec / 3600)
+		}
+		_ = cw.Write([]string{
+			x.Start.Local().Format("2006-01-02 15:04"), x.End.Local().Format("2006-01-02 15:04"),
+			f(x.MovingSec/60, 1), f(km, 3), f(km/1.609344, 3), f(kmh, 2), f(kmh/1.609344, 2),
+			f(x.CaloriesKcal, 0), f(x.ElevationM, 1), f(x.ElevationM/0.3048, 0),
+			hr(x.AvgHeartRate), hr(x.MaxHeartRate), fmt.Sprint(x.Simulated),
+		})
+	}
+	cw.Flush()
+	return cw.Error()
+}

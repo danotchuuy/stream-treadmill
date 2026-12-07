@@ -9,6 +9,7 @@ type Sample struct {
 	SpeedKmh   *float64
 	InclinePct *float64
 	DistanceM  *float64 // machine's own running total
+	EnergyKcal *int     // machine's own running total
 	HeartRate  *int
 }
 

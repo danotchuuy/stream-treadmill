@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -37,6 +38,18 @@ func fatal(msg string) {
 	})
 }
 
+// showRunningInstance asks an already-running copy of the app to show its
+// window, and reports whether one answered.
+func showRunningInstance(base string) bool {
+	client := http.Client{Timeout: 3 * time.Second}
+	res, err := client.Post(base+"/api/window/show", "application/json", strings.NewReader("{}"))
+	if err != nil {
+		return false
+	}
+	res.Body.Close()
+	return res.StatusCode == http.StatusOK
+}
+
 func main() {
 	store, err := config.Open("")
 	if err != nil {
@@ -53,18 +66,31 @@ func main() {
 		wait = 20 * time.Second // the previous build is still shutting down
 	}
 	l, err := srv.ListenRetry(wait)
+	if err != nil && wait == 0 && showRunningInstance(srv.BaseURL()) {
+		return // already running, perhaps hidden in the tray; its window is up now
+	}
 	if err != nil {
 		fatal("Could not open the local port (is Stream Treadmill already running?): " + err.Error())
 		return
 	}
 	var window atomic.Pointer[context.Context]
-	srv.Update = &update.Manager{Current: diag.Version, Quit: func() {
+	var quitting atomic.Bool
+	quit := func() {
+		quitting.Store(true) // a real exit, not a close-to-tray
 		if ctx := window.Load(); ctx != nil {
 			runtime.Quit(*ctx) // runs OnShutdown, then the process exits
 		} else {
 			os.Exit(0)
 		}
-	}}
+	}
+	show := func() {
+		if ctx := window.Load(); ctx != nil {
+			runtime.WindowShow(*ctx)
+			runtime.WindowUnminimise(*ctx)
+		}
+	}
+	srv.Update = &update.Manager{Current: diag.Version, Quit: quit}
+	srv.OnShow = show
 	go srv.Update.Run()
 	go func() { _ = srv.Serve(l) }()
 	app.Start()
@@ -90,8 +116,22 @@ func main() {
 			Assets:  frontend.Dist(),
 			Handler: bootstrap,
 		},
-		OnStartup:  func(ctx context.Context) { window.Store(&ctx) },
-		OnShutdown: func(context.Context) { app.Close() },
+		OnStartup: func(ctx context.Context) {
+			window.Store(&ctx)
+			startTray(show, quit)
+		},
+		// With "keep running in the tray" on, closing the window hides it.
+		OnBeforeClose: func(ctx context.Context) bool {
+			if quitting.Load() || !store.Get().CloseToTray || !trayReady() {
+				return false
+			}
+			runtime.WindowHide(ctx)
+			return true
+		},
+		OnShutdown: func(context.Context) {
+			app.Close()
+			stopTray()
+		},
 	})
 	if err != nil {
 		println("Error:", err.Error())

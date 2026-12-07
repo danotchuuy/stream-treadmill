@@ -22,10 +22,41 @@ import (
 )
 
 const (
-	scopes      = "channel:read:redemptions channel:manage:redemptions"
+	// The first two scopes are what the app has always asked for. The rest
+	// came later, for bits, subscription and chat features; a sign-in from
+	// before then lacks them and only those features are unavailable.
+	scopes = "channel:read:redemptions channel:manage:redemptions " +
+		"bits:read channel:read:subscriptions user:read:chat user:write:chat"
 	eventSubURL = "wss://eventsub.wss.twitch.tv/ws"
 	redeemType  = "channel.channel_points_custom_reward_redemption.add"
+
+	cheerType     = "channel.cheer"
+	subType       = "channel.subscribe"
+	resubType     = "channel.subscription.message"
+	giftType      = "channel.subscription.gift"
+	chatType      = "channel.chat.message"
+	needsNewLogin = "Bits, subscription and chat features need new permissions: disconnect Twitch here and connect again."
 )
+
+// Event kinds.
+const (
+	Cheer = "cheer"
+	Sub   = "sub"
+	Gift  = "gift"
+	Chat  = "chat"
+)
+
+// Event is something that happened on the channel other than a reward
+// redemption.
+type Event struct {
+	Kind string
+	User string
+	// Amount is the bits cheered or the number of subs gifted.
+	Amount int
+	// Text and MessageID are set for chat messages.
+	Text      string
+	MessageID string
+}
 
 // Status is what the UI shows for the Twitch connection.
 type Status struct {
@@ -34,6 +65,8 @@ type Status struct {
 	Error     string `json:"error"`
 	UserCode  string `json:"userCode"`
 	VerifyURL string `json:"verifyUrl"`
+	// Notice is set while connected with something short of full function.
+	Notice string `json:"notice"`
 }
 
 // HandleFunc runs a redemption. matched is false when no action is mapped to
@@ -44,10 +77,14 @@ type Client struct {
 	Store    *config.Store
 	Handle   HandleFunc
 	OnStatus func(Status)
+	// OnEvent receives cheers, subscriptions, gifts and chat messages.
+	OnEvent func(Event)
 
 	http   http.Client
 	mu     sync.Mutex
 	cancel context.CancelFunc
+	// notice is only touched by the session goroutine.
+	notice string
 }
 
 func (c *Client) status(s Status) {
@@ -351,6 +388,16 @@ type wsMessage struct {
 				ID    string `json:"id"`
 				Title string `json:"title"`
 			} `json:"reward"`
+			// Cheers and subscriptions.
+			Bits   int  `json:"bits"`
+			IsGift bool `json:"is_gift"`
+			Total  int  `json:"total"`
+			// Chat messages. Message is an object here but a plain
+			// string on cheers, hence the raw form.
+			ChatterName  string          `json:"chatter_user_name"`
+			ChatterLogin string          `json:"chatter_user_login"`
+			MessageID    string          `json:"message_id"`
+			Message      json.RawMessage `json:"message"`
 		} `json:"event"`
 	} `json:"payload"`
 }
@@ -394,21 +441,26 @@ func (c *Client) session(ctx context.Context, wsURL string, resumed bool, userID
 				if err != nil {
 					return "", err
 				}
+				c.notice = c.subscribeExtras(ctx, userID, m.Payload.Session.ID)
 			}
-			c.status(Status{State: "connected", User: login})
+			c.status(Status{State: "connected", User: login, Notice: c.notice})
 		case "session_reconnect":
 			return m.Payload.Session.ReconnectURL, nil
 		case "revocation":
 			return "", &apiError{Status: 403, Message: "Twitch revoked the redemption subscription; sign in again"}
 		case "notification":
-			if m.Payload.Subscription.Type != redeemType || seen[m.Metadata.MessageID] {
+			if seen[m.Metadata.MessageID] {
 				continue
 			}
 			if len(seen) > 500 {
 				clear(seen)
 			}
 			seen[m.Metadata.MessageID] = true
-			go c.redeem(ctx, userID, m)
+			if m.Payload.Subscription.Type == redeemType {
+				go c.redeem(ctx, userID, m)
+			} else if ev, ok := toEvent(m); ok && c.OnEvent != nil {
+				go c.OnEvent(ev)
+			}
 		}
 	}
 }
@@ -431,4 +483,78 @@ func (c *Client) redeem(ctx context.Context, userID string, m wsMessage) {
 	}
 	q := url.Values{"id": {ev.ID}, "broadcaster_id": {userID}, "reward_id": {ev.Reward.ID}}
 	_ = c.api(ctx, "PATCH", "/channel_points/custom_rewards/redemptions?"+q.Encode(), map[string]string{"status": status}, nil)
+}
+
+// subscribeExtras subscribes to the events behind the optional features. It
+// returns a notice for the user when Twitch refuses, which is what happens
+// with a sign-in that predates these features.
+func (c *Client) subscribeExtras(ctx context.Context, userID, sessionID string) string {
+	notice := ""
+	for _, typ := range []string{cheerType, subType, resubType, giftType, chatType} {
+		cond := map[string]string{"broadcaster_user_id": userID}
+		if typ == chatType {
+			cond["user_id"] = userID
+		}
+		err := c.api(ctx, "POST", "/eventsub/subscriptions", map[string]any{
+			"type": typ, "version": "1", "condition": cond,
+			"transport": map[string]string{"method": "websocket", "session_id": sessionID},
+		}, nil)
+		var ae *apiError
+		switch {
+		case err == nil:
+		case errors.As(err, &ae) && (ae.Status == 401 || ae.Status == 403):
+			notice = needsNewLogin
+		case notice == "":
+			notice = fmt.Sprintf("Twitch would not send %s events: %v", typ, err)
+		}
+	}
+	return notice
+}
+
+// toEvent converts a cheer, subscription, gift or chat notification.
+func toEvent(m wsMessage) (Event, bool) {
+	e := m.Payload.Event
+	user := e.UserName
+	if user == "" {
+		user = e.UserLogin
+	}
+	if user == "" {
+		user = "Anonymous" // anonymous cheers and gifts carry no name
+	}
+	switch m.Payload.Subscription.Type {
+	case cheerType:
+		return Event{Kind: Cheer, User: user, Amount: e.Bits}, e.Bits > 0
+	case subType:
+		// Gift recipients are left to the gift event, which names the giver.
+		return Event{Kind: Sub, User: user}, !e.IsGift
+	case resubType:
+		return Event{Kind: Sub, User: user}, true
+	case giftType:
+		return Event{Kind: Gift, User: user, Amount: e.Total}, e.Total > 0
+	case chatType:
+		var msg struct {
+			Text string `json:"text"`
+		}
+		_ = json.Unmarshal(e.Message, &msg)
+		name := e.ChatterName
+		if name == "" {
+			name = e.ChatterLogin
+		}
+		return Event{Kind: Chat, User: name, Text: msg.Text, MessageID: e.MessageID}, msg.Text != ""
+	}
+	return Event{}, false
+}
+
+// Say posts a chat message as the signed-in broadcaster, as a reply to
+// replyTo when that is not empty.
+func (c *Client) Say(ctx context.Context, text, replyTo string) error {
+	t := c.Store.Get().Twitch
+	if t.UserID == "" {
+		return errors.New("connect Twitch first")
+	}
+	body := map[string]string{"broadcaster_id": t.UserID, "sender_id": t.UserID, "message": text}
+	if replyTo != "" {
+		body["reply_parent_message_id"] = replyTo
+	}
+	return c.api(ctx, "POST", "/chat/messages", body, nil)
 }

@@ -34,6 +34,12 @@ type Action struct {
 	// Reward IDs are set when the app created the reward on the platform.
 	TwitchRewardID string `json:"twitchRewardId"`
 	KickRewardID   string `json:"kickRewardId"`
+	// Twitch triggers besides the channel reward. Zero or false means off.
+	// BitsMin: a cheer of at least this many bits. GiftMin: at least this
+	// many gifted subs at once. OnSub: any new or renewed subscription.
+	BitsMin int  `json:"bitsMin"`
+	GiftMin int  `json:"giftMin"`
+	OnSub   bool `json:"onSub"`
 }
 
 // Limits bound everything the app will ever ask the treadmill to do.
@@ -44,6 +50,24 @@ type Limits struct {
 	MaxInclinePct float64 `json:"maxInclinePct"`
 	// CooldownSec is the minimum gap between any two viewer actions.
 	CooldownSec int `json:"cooldownSec"`
+	// HeartRateLimit, when above zero, stops viewers making the workout
+	// harder while the heart rate stays at or above it.
+	HeartRateLimit int `json:"heartRateLimit"`
+}
+
+// Profile describes the person on the treadmill.
+type Profile struct {
+	WeightKg float64 `json:"weightKg"`
+	// MaxHeartRate sets the heart rate zones.
+	MaxHeartRate int `json:"maxHeartRate"`
+	// EstimateCalories ignores the treadmill's own calorie count and always
+	// estimates from speed, incline and weight.
+	EstimateCalories bool `json:"estimateCalories"`
+}
+
+// Chat configures the Twitch chat commands (!speed, !distance, ...).
+type Chat struct {
+	Enabled bool `json:"enabled"`
 }
 
 type Overlay struct {
@@ -53,6 +77,17 @@ type Overlay struct {
 	ShowHeartRate bool `json:"showHeartRate"`
 	ShowTotal     bool `json:"showTotal"` // lifetime distance
 	ShowTime      bool `json:"showTime"`  // moving time this session
+	ShowCalories  bool `json:"showCalories"`
+	ShowElevation bool `json:"showElevation"` // climb this session
+	ShowPace      bool `json:"showPace"`
+	// ShowAlerts announces viewer actions, with a countdown for timed ones.
+	ShowAlerts bool `json:"showAlerts"`
+	// HeartRateZones colours the heart rate by training zone.
+	HeartRateZones bool `json:"heartRateZones"`
+	// A session distance goal with a progress bar. Zero metres means none.
+	ShowGoal      bool    `json:"showGoal"`
+	GoalDistanceM float64 `json:"goalDistanceM"`
+	GoalLabel     string  `json:"goalLabel"`
 
 	// Style. Colours are "#rrggbb".
 	Layout            string  `json:"layout"` // "row" or "column"
@@ -74,6 +109,7 @@ type Overlay struct {
 func DefaultOverlay() Overlay {
 	return Overlay{
 		ShowSpeed: true, ShowDistance: true, ShowIncline: true, ShowHeartRate: true,
+		ShowAlerts: true, ShowGoal: true, GoalLabel: "Goal",
 		Layout: "row", FontFamily: "Segoe UI", Scale: 1,
 		TextColor: "#ffffff", LabelColor: "#a9b4c7",
 		BackgroundColor: "#0e1016", BackgroundOpacity: 0.78,
@@ -124,6 +160,11 @@ type Config struct {
 	Devices Devices `json:"devices"`
 	// TotalDistanceM is the lifetime distance walked on real treadmills.
 	TotalDistanceM float64 `json:"totalDistanceM"`
+	Profile        Profile `json:"profile"`
+	Chat           Chat    `json:"chat"`
+	// CloseToTray keeps the app running in the notification area when its
+	// window is closed.
+	CloseToTray bool `json:"closeToTray"`
 }
 
 const DefaultPort = 47821
@@ -137,6 +178,7 @@ func Default() Config {
 		Units:   "imperial",
 		Limits:  Limits{MinSpeedKmh: 1 * kmPerMile, MaxSpeedKmh: 4 * kmPerMile, MinInclinePct: 0, MaxInclinePct: 6, CooldownSec: 10},
 		Overlay: DefaultOverlay(),
+		Profile: Profile{WeightKg: 75, MaxHeartRate: 180},
 		Actions: []Action{
 			{ID: "speed-up", Name: "Treadmill: speed up", Enabled: true, Type: SpeedDelta, Value: 0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 500},
 			{ID: "slow-down", Name: "Treadmill: slow down", Enabled: true, Type: SpeedDelta, Value: -0.5 * kmPerMile, DurationSec: 60, CooldownSec: 30, Cost: 300},

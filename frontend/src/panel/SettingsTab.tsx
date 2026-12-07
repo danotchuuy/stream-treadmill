@@ -6,11 +6,15 @@ import {
   Config,
   distanceUnit,
   fromUserSpeed,
+  fromUserWeight,
   Limits,
+  Profile,
   speedUnit,
   toUserDistance,
   toUserSpeed,
+  toUserWeight,
   Units,
+  weightUnit,
 } from "../api";
 import { Card, Num, TabProps } from "./shared";
 
@@ -28,6 +32,11 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
       setTimeout(() => setDiagCopied(false), 1500);
     });
   useEffect(() => setDraft(config), [config]);
+  const [autostart, setAutostart] = useState<{ supported: boolean; enabled: boolean } | null>(null);
+  useEffect(() => {
+    api<{ supported: boolean; enabled: boolean }>("GET", "/api/autostart").then(setAutostart, () => {});
+  }, []);
+  const profile = (p: Partial<Profile>) => setDraft({ ...draft, profile: { ...draft.profile, ...p } });
   const dirty = JSON.stringify(draft) !== JSON.stringify(config);
   const u = draft.units;
   const limit = (p: Partial<Limits>) => setDraft({ ...draft, limits: { ...draft.limits, ...p } });
@@ -65,7 +74,46 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
             Gap between viewer actions (s)
             <Num min={0} value={draft.limits.cooldownSec} onChange={(v) => limit({ cooldownSec: Math.round(v) })} />
           </label>
+          <label className="field">
+            Heart rate limit (bpm, 0 = off)
+            <Num min={0} value={draft.limits.heartRateLimit} onChange={(v) => limit({ heartRateLimit: Math.round(v) })} />
+          </label>
         </div>
+        <p className="hint">
+          With a heart rate limit, once your heart rate has been at or above it for five seconds, rewards that raise
+          the speed or incline are hidden and refused, and timed ones already running are undone early. They come
+          back when it has stayed five beats under the limit for twenty seconds. Your own controls are never blocked.
+        </p>
+      </Card>
+
+      <Card title="About you">
+        <div className="row">
+          <label className="field">
+            Weight ({weightUnit(u)})
+            <Num
+              min={0}
+              value={Math.round(toUserWeight(draft.profile.weightKg, u) * 10) / 10}
+              onChange={(v) => profile({ weightKg: fromUserWeight(v, u) })}
+            />
+          </label>
+          <label className="field">
+            Maximum heart rate (bpm)
+            <Num min={0} value={draft.profile.maxHeartRate} onChange={(v) => profile({ maxHeartRate: Math.round(v) })} />
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.profile.estimateCalories}
+              onChange={(e) => profile({ estimateCalories: e.target.checked })}
+            />
+            Always estimate calories, even if the treadmill counts them
+          </label>
+        </div>
+        <p className="hint">
+          Calories come from the treadmill when it reports them; otherwise they are estimated from speed, incline and
+          your weight. Maximum heart rate sets the five heart rate zones (a common rule of thumb is 220 minus your
+          age). Both stay on this PC.
+        </p>
       </Card>
 
       <Card title="Units">
@@ -79,13 +127,42 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
         </div>
       </Card>
 
+      <Card title="Windows">
+        <div className="row">
+          <label className="check">
+            <input
+              type="checkbox"
+              disabled={!autostart?.supported}
+              checked={autostart?.enabled ?? false}
+              onChange={(e) =>
+                run(async () => setAutostart(await api("POST", "/api/autostart", { enabled: e.target.checked })))
+              }
+            />
+            Start Stream Treadmill when I sign in to Windows
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={draft.closeToTray}
+              onChange={(e) => setDraft({ ...draft, closeToTray: e.target.checked })}
+            />
+            Keep running in the notification area when I close the window
+          </label>
+        </div>
+        <p className="hint">
+          With the second option on, closing the window hides it; the overlay and viewer rewards keep working. Click
+          the treadmill icon near the clock to bring the window back, or right-click it and choose Quit to exit.
+          {autostart && !autostart.supported && " Starting with the system is only available in the Windows app."}
+        </p>
+      </Card>
+
       <Card title="Lifetime distance">
         <p className="status">
           Total walked: {toUserDistance(state.totalDistanceM, config.units).toFixed(2)} {distanceUnit(config.units)}
         </p>
         <p className="hint">
-          Adds up across sessions on real treadmills (the simulator doesn’t count). “Reset distance and time” on the
-          Dashboard only clears the current session.
+          Adds up across sessions on real treadmills (the simulator doesn’t count). “Reset session” on the Dashboard
+          only clears the current session.
         </p>
         <div className="row">
           <button

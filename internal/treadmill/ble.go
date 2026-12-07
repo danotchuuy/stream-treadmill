@@ -442,7 +442,7 @@ func (b *BLE) ConnectTreadmill(address, name string, reconnect bool, h Handlers)
 			if err != nil || h.OnSample == nil {
 				return
 			}
-			h.OnSample(Sample{SpeedKmh: d.SpeedKmh, InclinePct: d.InclinePct, DistanceM: d.DistanceM, HeartRate: d.HeartRate})
+			h.OnSample(Sample{SpeedKmh: d.SpeedKmh, InclinePct: d.InclinePct, DistanceM: d.DistanceM, EnergyKcal: d.EnergyKcal, HeartRate: d.HeartRate})
 		})
 		diag.Printf("ble: subscribe treadmill data: %s", errText(err))
 	}

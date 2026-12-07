@@ -24,6 +24,36 @@ export interface PlatformStatus {
   error: string;
   userCode?: string;
   verifyUrl?: string;
+  /** Set while connected with something short of full function. */
+  notice?: string;
+}
+
+/** A viewer action for the overlay to announce. Times are Unix milliseconds. */
+export interface Alert {
+  id: number;
+  atMs: number;
+  /** When a timed effect ends; 0 for a lasting change. */
+  endsMs: number;
+  platform: string;
+  user: string;
+  action: string;
+  /** What changed (false: speed) and by how much, in percent or km/h. */
+  incline: boolean;
+  applied: number;
+  durationSec: number;
+}
+
+export interface Session {
+  id: number;
+  start: string;
+  end: string;
+  distanceM: number;
+  movingSec: number;
+  caloriesKcal: number;
+  elevationM: number;
+  avgHeartRate: number;
+  maxHeartRate: number;
+  simulated: boolean;
 }
 
 export interface LogEntry {
@@ -42,6 +72,17 @@ export interface OverlayOptions {
   showHeartRate: boolean;
   showTotal: boolean;
   showTime: boolean;
+  showCalories: boolean;
+  showElevation: boolean;
+  showPace: boolean;
+  /** Announce viewer actions, with a countdown for timed ones. */
+  showAlerts: boolean;
+  /** Colour the heart rate by training zone. */
+  heartRateZones: boolean;
+  /** A session distance goal with a progress bar; 0 metres means none. */
+  showGoal: boolean;
+  goalDistanceM: number;
+  goalLabel: string;
   layout: "row" | "column";
   fontFamily: string;
   scale: number;
@@ -64,6 +105,14 @@ export interface LiveState {
   /** Lifetime distance, kept across sessions. */
   totalDistanceM: number;
   heartRate: number;
+  /** Training zone 1 to 5, or 0 without a heart rate. */
+  hrZone: number;
+  /** True while the heart rate is over the limit and viewers can't make it harder. */
+  hrGuard: boolean;
+  caloriesKcal: number;
+  /** Metres climbed this session. */
+  elevationM: number;
+  alerts: Alert[];
   movingSec: number;
   viewerControl: boolean;
   /** Connect to the remembered devices when the app starts. */
@@ -92,6 +141,10 @@ export interface Action {
   cost: number;
   twitchRewardId: string;
   kickRewardId: string;
+  /** Twitch triggers; 0 or false means off. */
+  bitsMin: number;
+  giftMin: number;
+  onSub: boolean;
 }
 
 export interface Limits {
@@ -100,6 +153,15 @@ export interface Limits {
   minInclinePct: number;
   maxInclinePct: number;
   cooldownSec: number;
+  /** Viewers can't make it harder at or above this heart rate; 0 = off. */
+  heartRateLimit: number;
+}
+
+export interface Profile {
+  weightKg: number;
+  maxHeartRate: number;
+  /** Ignore the treadmill's own calorie count. */
+  estimateCalories: boolean;
 }
 
 export interface Config {
@@ -107,6 +169,11 @@ export interface Config {
   limits: Limits;
   overlay: OverlayOptions;
   actions: Action[];
+  profile: Profile;
+  chat: { enabled: boolean };
+  closeToTray: boolean;
+  /** The chat commands the app answers; read-only. */
+  chatCommands: string[];
   twitch: { clientId: string };
   kick: { clientId: string; hasSecret: boolean; redirectUri: string };
   overlayUrl: string;
@@ -161,6 +228,24 @@ export function useUpdateStatus(): [UpdateStatus | null, (s: UpdateStatus) => vo
   return [status, setStatus];
 }
 
+/** Absolute URL of an API path, for opening in the system browser. */
+export async function apiUrl(path: string): Promise<string> {
+  const base = await apiBase();
+  return (base || location.origin) + path;
+}
+
+/** The current time, ticking four times a second while active. */
+export function useNow(active: boolean): number {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!active) return;
+    setNow(Date.now());
+    const id = setInterval(() => setNow(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [active]);
+  return active ? now : Date.now();
+}
+
 /** The diagnostic log as plain text. */
 export async function fetchDiagnostics(): Promise<string> {
   const res = await fetch((await apiBase()) + "/api/diagnostics");
@@ -208,6 +293,30 @@ export const distanceUnit = (u: Units) => (u === "imperial" ? "mi" : "km");
 export const toUserSpeed = (kmh: number, u: Units) => (u === "imperial" ? kmh / KM_PER_MILE : kmh);
 export const fromUserSpeed = (v: number, u: Units) => (u === "imperial" ? v * KM_PER_MILE : v);
 export const toUserDistance = (m: number, u: Units) => m / 1000 / (u === "imperial" ? KM_PER_MILE : 1);
+export const fromUserDistance = (v: number, u: Units) => v * 1000 * (u === "imperial" ? KM_PER_MILE : 1);
+
+const M_PER_FOOT = 0.3048;
+const KG_PER_LB = 0.45359237;
+export const elevationUnit = (u: Units) => (u === "imperial" ? "ft" : "m");
+export const toUserElevation = (m: number, u: Units) => (u === "imperial" ? m / M_PER_FOOT : m);
+export const weightUnit = (u: Units) => (u === "imperial" ? "lb" : "kg");
+export const toUserWeight = (kg: number, u: Units) => (u === "imperial" ? kg / KG_PER_LB : kg);
+export const fromUserWeight = (v: number, u: Units) => (u === "imperial" ? v * KG_PER_LB : v);
+
+/** Minutes and seconds per mile or kilometre; "–" when hardly moving. */
+export function formatPace(speedKmh: number, u: Units): string {
+  const speed = toUserSpeed(speedKmh, u);
+  if (speed < 0.3) return "–";
+  const sec = Math.round(3600 / speed);
+  return `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
+}
+
+/** A change in speed (km/h) or incline (%) as signed text in the user's units. */
+export function formatChange(applied: number, incline: boolean, u: Units): string {
+  const sign = applied < 0 ? "−" : "+";
+  const v = Math.abs(incline ? applied : toUserSpeed(applied, u));
+  return `${sign}${v.toFixed(1)} ${incline ? "%" : speedUnit(u)}`;
+}
 
 export function formatDuration(sec: number): string {
   const s = Math.floor(sec);

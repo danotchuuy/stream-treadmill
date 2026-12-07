@@ -1,25 +1,40 @@
 /* Overlay components. Sizes are in em so the whole thing scales with the
-   font size set on .overlay; colours come from variables set there too.
+   font size set on .overlay-root; colours come from variables set there too.
    Class names are stable so they can be targeted from Custom CSS:
-   .overlay, .stat, .label, .value, .unit */
-.overlay {
+   .overlay-root, .overlay, .stat (also .stat-speed, .stat-heart, ...),
+   .label, .value, .unit, .goal, .bar, .bar-fill, .alerts, .alert */
+.overlay-root {
   display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--ov-gap, 12px);
   padding: 0.75em;
   color: var(--ov-text, #fff);
+  --ov-accent: #9478ff;
+}
+
+.overlay {
+  display: inline-flex;
+  gap: var(--ov-gap, 12px);
 }
 
 .overlay.column {
   flex-direction: column;
 }
 
-.overlay .stat {
-  min-width: 9.4em;
-  padding: 0.6em 1.1em 0.75em;
+.overlay .stat,
+.overlay-root .goal,
+.overlay-root .alert {
   border-radius: var(--ov-radius, 14px);
   background: var(--ov-bg, rgba(14, 16, 22, 0.78));
 }
 
-.overlay .label {
+.overlay .stat {
+  min-width: 9.4em;
+  padding: 0.6em 1.1em 0.75em;
+}
+
+.overlay-root .label {
   font-size: 0.94em;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -44,4 +59,106 @@
   font-size: 0.41em;
   font-weight: 600;
   color: var(--ov-label, #a9b4c7);
+}
+
+/* Heart rate zones, easy to all-out. */
+.overlay .zone-1 .value { color: #8ab4f8; }
+.overlay .zone-2 .value { color: #3ecf8e; }
+.overlay .zone-3 .value { color: #f5d142; }
+.overlay .zone-4 .value { color: #ff9f43; }
+.overlay .zone-5 .value { color: #ff5b5b; }
+
+.overlay-root .bar {
+  height: 0.45em;
+  border-radius: 1em;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.overlay-root .bar-fill {
+  height: 100%;
+  border-radius: 1em;
+  background: var(--ov-accent);
+  transition: width 0.3s linear;
+}
+
+.overlay-root .goal {
+  align-self: stretch;
+  min-width: 18em;
+  padding: 0.6em 1.1em 0.8em;
+}
+
+.overlay-root .goal-text {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1.5em;
+  margin-bottom: 0.45em;
+}
+
+.overlay-root .goal-value {
+  font-size: 1.25em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.overlay-root .goal-value .unit {
+  margin-left: 0.3em;
+  font-size: 0.75em;
+  font-weight: 600;
+  color: var(--ov-label, #a9b4c7);
+}
+
+.overlay-root .goal.done .bar-fill {
+  background: #3ecf8e;
+}
+
+.overlay-root .alerts {
+  display: flex;
+  flex-direction: column;
+  gap: var(--ov-gap, 12px);
+}
+
+.overlay-root .alert {
+  min-width: 18em;
+  padding: 0.6em 1.1em 0.8em;
+  border-left: 0.3em solid var(--ov-accent);
+  animation: ov-alert-in 0.25s ease-out;
+}
+
+.overlay-root .alert-who {
+  font-size: 1.05em;
+  color: var(--ov-label, #a9b4c7);
+}
+
+.overlay-root .alert-who strong {
+  color: var(--ov-text, #fff);
+}
+
+.overlay-root .alert-what {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 1.5em;
+  font-size: 1.7em;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.overlay-root .alert-time {
+  font-size: 0.7em;
+  color: var(--ov-label, #a9b4c7);
+}
+
+.overlay-root .alert .bar {
+  margin-top: 0.4em;
+}
+
+@keyframes ov-alert-in {
+  from {
+    opacity: 0;
+    transform: translateY(0.6em);
+  }
 }

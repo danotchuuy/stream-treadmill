@@ -32,6 +32,9 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         cost: 500,
         twitchRewardId: "",
         kickRewardId: "",
+        bitsMin: 0,
+        giftMin: 0,
+        onSub: false,
       },
     ]);
   const createReward = (a: Action, platform: "twitch" | "kick") =>
@@ -43,7 +46,8 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         Each action is triggered by a channel reward with the same name. Use “Create reward” so the app owns the reward.
         It then shows the reward to viewers only while it would work (hidden when viewer control is off, the action is
         disabled, or the treadmill is already at that limit), sets the cooldown on Twitch, and refunds anything it has
-        to refuse. Twitch only displays cooldowns of 60 seconds or more.
+        to refuse. Twitch only displays cooldowns of 60 seconds or more. On Twitch an action can also be set off by
+        bits, gifted subs or a subscription; those follow the same safety rules but cannot be refunded when refused.
       </p>
       {draft.map((a) => {
         const isSpeed = a.type.startsWith("speed");
@@ -101,6 +105,21 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
               <label className="field">
                 Cooldown (s)
                 <Num value={a.cooldownSec} min={0} onChange={(v) => patch(a.id, { cooldownSec: Math.round(v) })} />
+              </label>
+            </div>
+            <div className="row">
+              <span className="row-label">Twitch also</span>
+              <label className="field">
+                Bits, at least (0 = off)
+                <Num value={a.bitsMin} min={0} onChange={(v) => patch(a.id, { bitsMin: Math.max(0, Math.round(v)) })} />
+              </label>
+              <label className="field">
+                Gifted subs, at least (0 = off)
+                <Num value={a.giftMin} min={0} onChange={(v) => patch(a.id, { giftMin: Math.max(0, Math.round(v)) })} />
+              </label>
+              <label className="check">
+                <input type="checkbox" checked={a.onSub} onChange={(e) => patch(a.id, { onSub: e.target.checked })} />
+                On a subscription
               </label>
             </div>
             <div className="row">

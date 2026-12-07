@@ -9,6 +9,8 @@ export interface AppState {
   inclinePct: number;
   distanceM: number;
   heartRate: number;
+  /** Session calories; absent with app versions before 0.2.0. */
+  caloriesKcal?: number;
   movingSec: number;
   viewerControl: boolean;
   paused: boolean;

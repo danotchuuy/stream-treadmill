@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { api, Config, OverlayOptions } from "../api";
+import { api, Config, distanceUnit, fromUserDistance, OverlayOptions, toUserDistance } from "../api";
 import { OverlayView } from "../overlay/OverlayView";
-import { Card, TabProps } from "./shared";
+import { Card, Num, TabProps } from "./shared";
 
 /** Must match DefaultOverlay in internal/config/config.go, toggles aside. */
 const defaultStyle = {
@@ -22,9 +22,12 @@ const fonts = ["Segoe UI", "Arial", "Bahnschrift", "Consolas", "Georgia", "Impac
 
 const toggles: [keyof OverlayOptions, string][] = [
   ["showSpeed", "Speed"],
+  ["showPace", "Pace"],
   ["showDistance", "Session distance"],
   ["showIncline", "Incline"],
+  ["showElevation", "Climb"],
   ["showHeartRate", "Heart rate"],
+  ["showCalories", "Calories"],
   ["showTime", "Moving time"],
   ["showTotal", "Total distance"],
 ];
@@ -100,7 +103,46 @@ export function OverlayTab({ state, config, setConfig, run }: TabProps) {
             <input type="checkbox" checked={draft.showLabels} onChange={(e) => set({ showLabels: e.target.checked })} />
             Show the captions (“Speed”, “Incline”…)
           </label>
+          <label className="check">
+            <input type="checkbox" checked={draft.heartRateZones} onChange={(e) => set({ heartRateZones: e.target.checked })} />
+            Colour the heart rate by zone
+          </label>
         </div>
+        <div className="row">
+          <label className="check">
+            <input type="checkbox" checked={draft.showAlerts} onChange={(e) => set({ showAlerts: e.target.checked })} />
+            Announce viewer actions (who, what, and a countdown for timed ones)
+          </label>
+        </div>
+        <p className="hint">
+          Heart rate zones come from your maximum heart rate in Settings. To see an alert here, press “Test now” on
+          an action with the simulator connected.
+        </p>
+      </Card>
+
+      <Card title="Distance goal">
+        <div className="row">
+          <label className="check">
+            <input type="checkbox" checked={draft.showGoal} onChange={(e) => set({ showGoal: e.target.checked })} />
+            Show a progress bar
+          </label>
+          <label className="field">
+            Goal ({distanceUnit(state.units)}, 0 = none)
+            <Num
+              step={0.5}
+              min={0}
+              value={toUserDistance(draft.goalDistanceM, state.units)}
+              onChange={(v) => set({ goalDistanceM: Math.max(0, fromUserDistance(v, state.units)) })}
+            />
+          </label>
+          <label className="field grow">
+            Caption
+            <input type="text" maxLength={40} value={draft.goalLabel} onChange={(e) => set({ goalLabel: e.target.value })} />
+          </label>
+        </div>
+        <p className="hint">
+          Counts this session’s distance, so press “Reset session” on the Dashboard when a stream starts.
+        </p>
       </Card>
 
       <Card
@@ -151,7 +193,8 @@ export function OverlayTab({ state, config, setConfig, run }: TabProps) {
       <Card title="Custom CSS (optional)">
         <p className="hint">
           For anything the controls don’t cover. The elements are <code>.overlay</code>, <code>.stat</code>,{" "}
-          <code>.label</code>, <code>.value</code> and <code>.unit</code>. Example:{" "}
+          <code>.label</code>, <code>.value</code>, <code>.unit</code>, <code>.goal</code> and <code>.alert</code>; each
+          tile also has its own class, such as <code>.stat-speed</code>. Example:{" "}
           <code>{".overlay .value { text-shadow: 0 2px 6px #000; }"}</code>
         </p>
         <textarea

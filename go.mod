@@ -3,9 +3,11 @@ module github.com/danotchuuy/stream-treadmill
 go 1.26.8
 
 require (
+	fyne.io/systray v1.12.2
 	github.com/coder/websocket v1.8.15
 	github.com/tc-hib/winres v0.3.1
 	github.com/wailsapp/wails/v2 v2.17.1
+	golang.org/x/image v0.41.0
 	golang.org/x/sys v0.48.0
 	tinygo.org/x/bluetooth v0.17.0
 )
@@ -45,7 +47,6 @@ require (
 	github.com/wailsapp/go-webview2 v1.0.22 // indirect
 	golang.org/x/crypto v0.57.0 // indirect
 	golang.org/x/exp v0.0.0-20260727155853-b88d891fe743 // indirect
-	golang.org/x/image v0.41.0 // indirect
 	golang.org/x/net v0.60.0 // indirect
 	golang.org/x/text v0.42.0 // indirect
 	tinygo.org/x/espradio v0.5.0 // indirect
