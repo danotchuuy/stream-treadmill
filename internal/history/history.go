@@ -34,6 +34,8 @@ type Session struct {
 	MaxHeartRate int       `json:"maxHeartRate"`
 	// Simulated sessions used the built-in simulator for some or all of it.
 	Simulated bool `json:"simulated"`
+	// StravaID is the Strava activity this session was uploaded as; 0: none.
+	StravaID int64 `json:"stravaId,omitempty"`
 }
 
 type Store struct {
@@ -85,6 +87,9 @@ func (s *Store) Upsert(x Session) error {
 	defer s.mu.Unlock()
 	i := slices.IndexFunc(s.sessions, func(o Session) bool { return o.ID == x.ID })
 	if i >= 0 {
+		if x.StravaID == 0 { // a session saved again keeps its upload
+			x.StravaID = s.sessions[i].StravaID
+		}
 		if s.sessions[i] == x {
 			return nil
 		}
@@ -245,4 +250,117 @@ func WriteTCX(w io.Writer, x Session, points []Point) error {
 	b.WriteString("  </Activity>\n </Activities>\n</TrainingCenterDatabase>\n")
 	_, err := io.WriteString(w, b.String())
 	return err
+}
+
+// SetStrava records the Strava activity a session was uploaded as.
+func (s *Store) SetStrava(id, activityID int64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	i := slices.IndexFunc(s.sessions, func(o Session) bool { return o.ID == id })
+	if i < 0 {
+		return fmt.Errorf("session not found")
+	}
+	s.sessions[i].StravaID = activityID
+	return s.saveLocked()
+}
+
+// Longest is the greatest distance of any real (not simulated) session
+// other than the one with the given ID.
+func (s *Store) Longest(exceptID int64) float64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var best float64
+	for _, x := range s.sessions {
+		if x.ID != exceptID && !x.Simulated {
+			best = max(best, x.DistanceM)
+		}
+	}
+	return best
+}
+
+// Best is a record and the session that holds it.
+type Best struct {
+	Value float64   `json:"value"`
+	ID    int64     `json:"id"`
+	Start time.Time `json:"start"`
+}
+
+// Records are personal bests and streaks over the real (not simulated)
+// sessions. Days and weeks follow the local clock; weeks begin on Monday.
+type Records struct {
+	Sessions       int  `json:"sessions"`
+	LongestM       Best `json:"longestM"`
+	LongestSec     Best `json:"longestSec"`
+	MostClimbM     Best `json:"mostClimbM"`
+	MostCaloriesKc Best `json:"mostCaloriesKcal"`
+	// BestWeekM is the most distance in one week, and BestWeekStart its Monday.
+	BestWeekM     float64   `json:"bestWeekM"`
+	BestWeekStart time.Time `json:"bestWeekStart"`
+	ThisWeekM     float64   `json:"thisWeekM"`
+	BestDayM      float64   `json:"bestDayM"`
+	BestDay       time.Time `json:"bestDay"`
+	// CurrentStreak counts the days in a row with a session, up to today,
+	// or up to yesterday while today has none yet.
+	CurrentStreak int `json:"currentStreak"`
+	BestStreak    int `json:"bestStreak"`
+}
+
+func dayOf(t time.Time) time.Time {
+	y, m, d := t.Local().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.Local)
+}
+
+func weekOf(t time.Time) time.Time {
+	d := dayOf(t)
+	return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
+}
+
+// Records works out the personal bests as of now.
+func (s *Store) Records(now time.Time) Records {
+	var r Records
+	days, weeks := map[time.Time]float64{}, map[time.Time]float64{}
+	better := func(b *Best, v float64, x Session) {
+		if v > b.Value {
+			*b = Best{Value: v, ID: x.ID, Start: x.Start}
+		}
+	}
+	for _, x := range s.List() {
+		if x.Simulated {
+			continue
+		}
+		r.Sessions++
+		better(&r.LongestM, x.DistanceM, x)
+		better(&r.LongestSec, x.MovingSec, x)
+		better(&r.MostClimbM, x.ElevationM, x)
+		better(&r.MostCaloriesKc, x.CaloriesKcal, x)
+		days[dayOf(x.Start)] += x.DistanceM
+		weeks[weekOf(x.Start)] += x.DistanceM
+	}
+	for w, m := range weeks {
+		if m > r.BestWeekM || (m == r.BestWeekM && w.Before(r.BestWeekStart)) {
+			r.BestWeekM, r.BestWeekStart = m, w
+		}
+	}
+	r.ThisWeekM = weeks[weekOf(now)]
+	for d, m := range days {
+		if m > r.BestDayM || (m == r.BestDayM && d.Before(r.BestDay)) {
+			r.BestDayM, r.BestDay = m, d
+		}
+		// Count the streak that ends on this day.
+		if _, more := days[dayOf(d.AddDate(0, 0, 1))]; more {
+			continue
+		}
+		n := 0
+		for c := d; ; c = dayOf(c.AddDate(0, 0, -1)) {
+			if _, walked := days[c]; !walked {
+				break
+			}
+			n++
+		}
+		r.BestStreak = max(r.BestStreak, n)
+		if today := dayOf(now); d.Equal(today) || d.Equal(dayOf(today.AddDate(0, 0, -1))) {
+			r.CurrentStreak = n
+		}
+	}
+	return r
 }

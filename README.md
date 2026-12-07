@@ -70,12 +70,27 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
    the sign-ins as one file.
 7. **Programs** (optional): timed workouts made of steps with a duration and a speed (and optionally an incline),
    run for a number of rounds. A program never starts the belt; its clock runs only while the belt moves, so Pause
-   pauses it and Stop ends it. Timed viewer rewards ride on top of the current step.
-8. Turn **Viewer control** on when you are ready. It is off every time the app starts.
+   pauses it and Stop ends it. Timed viewer rewards ride on top of the current step. The **Cool down** button on
+   the Dashboard (also a keyboard shortcut) steps the speed down to an end speed, and the incline to level, over a
+   few minutes with viewer rewards hidden, then stops the belt; its length, end speed and whether it stops are set
+   on the Programs tab.
+8. **Strava** (optional): Strava gives each member one API application. Create yours at
+   <https://www.strava.com/settings/api> with Authorization Callback Domain `localhost`, paste its Client ID and
+   Client Secret on the Platforms tab and approve the app. Finished sessions can then be uploaded from the History
+   tab, or by themselves when that option is on. The app asks only for permission to upload activities.
+9. Turn **Viewer control** on when you are ready. It is off every time the app starts.
 
 **Chat commands** (Twitch, off by default; Platforms tab): `!treadmill`, `!speed`, `!incline`, `!pace`, `!distance`
 (also `!miles`, `!km`), `!calories`, `!heartrate` (also `!hr`), `!top`. Replies come from your own account, at most once
-every ten seconds per command.
+every ten seconds per command. Two further options post announcements the same way: one line whenever a viewer
+changes the treadmill, and one for each whole mile or kilometre, the distance goal and a new longest session.
+
+**Trigger links:** every action has a link, copied from the Actions tab, that runs it when another program on the
+same PC fetches it, for example Streamer.bot's "Fetch URL", a Mix It Up web request, or a Stream Deck "Website" key
+set to a background GET request:
+`http://127.0.0.1:47821/api/trigger/<action id>?key=<your key>&user=<name>`. `user` is optional and names who set
+it off. A link follows the same rules as a viewer reward (viewer control on, cooldowns, safety limits, never starts
+the belt). The key is a secret made on first start; "Make a new key" on the Actions tab retires all old links.
 
 A Twitch sign-in made before version 0.3.0 lacks some permissions (bits, subscriptions and chat came in 0.2.0, hype
 trains in 0.3.0). Rewards keep working; the Platforms tab says to disconnect and connect again to enable the rest.
@@ -134,7 +149,8 @@ Keep the treadmill's safety key attached. The physical controls always work alon
 | `internal/core` | Live state, action engine, safety rules |
 | `internal/twitch` | Device-code sign-in and EventSub WebSocket |
 | `internal/kick` | OAuth + PKCE sign-in and redemption polling |
-| `internal/history` | Past sessions (`history.json`) and the CSV export |
+| `internal/history` | Past sessions (`history.json`), records and streaks, CSV and TCX export |
+| `internal/strava` | Strava sign-in (OAuth) and activity upload |
 | `internal/autostart` | Start with Windows (per-user Run registry key) |
 | `internal/hotkey` | System-wide keyboard shortcuts (Windows `RegisterHotKey`) |
 | `internal/server` | Local HTTP API, live state stream (SSE), static pages |
@@ -160,8 +176,14 @@ Notes:
 - A session runs from the first step to "Reset session" or to the app closing. Sessions of 50 m or more are kept in
   `history.json` beside the config (saved every 30 seconds while walking) and listed on the History tab, which can
   export them as CSV. A reading every 15 seconds of walking is kept per session in `sessions/<id>.json` for the
-  History tab's charts and for the per-session TCX activity file, which Strava and Garmin Connect accept as an
-  upload. There is no direct Strava upload: that would need a Strava API application of your own.
+  History tab's charts and for the per-session TCX activity file, which Garmin Connect and most training sites
+  accept as an upload. The same file is what goes to Strava, filed as a walk or a run on a treadmill.
+- Automatic Strava uploads cover sessions that began after the option was turned on. A session that ended by
+  closing the app is uploaded the next time the app starts, looking back at most a week. Simulated sessions are
+  never uploaded automatically, and a session Strava already has counts as uploaded.
+- The History tab shows personal bests (longest session, longest time moving, best day and week, most climb and
+  calories) and the current and best day streak, over real sessions only. Passing the longest session's distance
+  shows a "New record" alert on the overlay, and reaching the distance goal shows one too.
 - When a Bluetooth connection drops, the app reconnects by itself: after 2, 5, 10 and 15 seconds, then every 30,
   for about twenty minutes. Disconnecting by hand, or the option on the Devices tab, stops it. Reconnecting never
   moves the belt.

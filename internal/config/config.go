@@ -95,7 +95,41 @@ type Profile struct {
 // Chat configures the Twitch chat commands (!speed, !distance, ...).
 type Chat struct {
 	Enabled bool `json:"enabled"`
+	// AnnounceActions posts in Twitch chat when a viewer changes the
+	// treadmill; AnnounceMilestones when a mile or kilometre, the goal or a
+	// new record is reached.
+	AnnounceActions    bool `json:"announceActions"`
+	AnnounceMilestones bool `json:"announceMilestones"`
 }
+
+// Cooldown configures the cool-down button: the speed (and incline) step
+// down over DurationSec to EndSpeedKmh, then the belt stops.
+type Cooldown struct {
+	DurationSec int     `json:"durationSec"`
+	EndSpeedKmh float64 `json:"endSpeedKmh"`
+	// StopAtEnd stops the belt when the cool-down is over.
+	StopAtEnd bool `json:"stopAtEnd"`
+}
+
+// Strava holds the sign-in for uploading sessions to Strava, through an API
+// application the user registers themselves.
+type Strava struct {
+	ClientID     string    `json:"clientId"`
+	ClientSecret string    `json:"clientSecret"`
+	AccessToken  string    `json:"accessToken"`
+	RefreshToken string    `json:"refreshToken"`
+	Expiry       time.Time `json:"expiry"`
+	Athlete      string    `json:"athlete"`
+	// AutoUpload sends every finished session; only those that began
+	// after AutoSince, when the option was turned on.
+	AutoUpload bool      `json:"autoUpload"`
+	AutoSince  time.Time `json:"autoSince"`
+	// SportType is what Strava files the activity as: "Walk" or "Run".
+	SportType string `json:"sportType"`
+}
+
+// StravaSports are the values Strava.SportType may take.
+var StravaSports = []string{"Walk", "Run"}
 
 type Overlay struct {
 	ShowSpeed     bool `json:"showSpeed"`
@@ -212,7 +246,12 @@ type Config struct {
 	Programs []Program `json:"programs"`
 	// Hotkeys maps a command name (see package hotkey) to a system-wide
 	// key combination such as "Ctrl+Alt+P". Missing or empty means none.
-	Hotkeys map[string]string `json:"hotkeys"`
+	Hotkeys  map[string]string `json:"hotkeys"`
+	Cooldown Cooldown          `json:"cooldown"`
+	Strava   Strava            `json:"strava"`
+	// TriggerKey is the secret in the trigger links other tools call to
+	// run an action. Created on first start.
+	TriggerKey string `json:"triggerKey"`
 }
 
 const DefaultPort = 47821
@@ -222,11 +261,13 @@ const kmPerMile = 1.609344
 
 func Default() Config {
 	return Config{
-		Port:    DefaultPort,
-		Units:   "imperial",
-		Limits:  Limits{MinSpeedKmh: 1 * kmPerMile, MaxSpeedKmh: 4 * kmPerMile, MinInclinePct: 0, MaxInclinePct: 6, CooldownSec: 10},
-		Overlay: DefaultOverlay(),
-		Profile: Profile{WeightKg: 75, MaxHeartRate: 180},
+		Port:     DefaultPort,
+		Units:    "imperial",
+		Limits:   Limits{MinSpeedKmh: 1 * kmPerMile, MaxSpeedKmh: 4 * kmPerMile, MinInclinePct: 0, MaxInclinePct: 6, CooldownSec: 10},
+		Overlay:  DefaultOverlay(),
+		Profile:  Profile{WeightKg: 75, MaxHeartRate: 180},
+		Cooldown: Cooldown{DurationSec: 180, EndSpeedKmh: 1.5 * kmPerMile, StopAtEnd: true},
+		Strava:   Strava{SportType: "Walk"},
 		Programs: []Program{{
 			ID: "intervals", Name: "Walk intervals", Rounds: 4,
 			Steps: []ProgramStep{

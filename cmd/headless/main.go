@@ -27,7 +27,7 @@ func main() {
 	}
 	diag.Init(store.Dir())
 	srv := &server.Server{Port: store.Get().Port, Assets: frontend.Dist()}
-	app := core.New(store, srv.KickRedirectURI())
+	app := core.New(store, srv.RedirectBase())
 	srv.App = app
 	l, err := srv.Listen()
 	if err != nil {

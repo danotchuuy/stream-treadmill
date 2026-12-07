@@ -257,6 +257,11 @@ func (a *App) StopBelt() error { return a.beltCommand("Stop treadmill") }
 func (a *App) beltCommand(name string) error {
 	a.engine.cmdMu.Lock()
 	defer a.engine.cmdMu.Unlock()
+	return a.beltCommandHeld(name, "panel", "you")
+}
+
+// beltCommandHeld is beltCommand for callers that hold engine.cmdMu.
+func (a *App) beltCommandHeld(name, platform, user string) error {
 	a.mu.Lock()
 	dev := a.dev
 	if name != "Start treadmill" {
@@ -279,7 +284,7 @@ func (a *App) beltCommand(name string) error {
 			err = dev.Stop()
 		}
 	}
-	e := LogEntry{Platform: "panel", User: "you", Action: name, OK: err == nil, Message: "done"}
+	e := LogEntry{Platform: platform, User: user, Action: name, OK: err == nil, Message: "done"}
 	if err != nil {
 		e.Message = err.Error()
 	}
@@ -322,13 +327,13 @@ func describe(act config.Action) (change, error) {
 
 // run executes an action. viewer is false for the operator's Test button,
 // which skips the arming and cooldown checks but none of the safety ones.
-func (a *App) run(act config.Action, viewer bool, platform, user string) error {
+func (a *App) run(act config.Action, viewer bool, platform, user string) (Alert, error) {
 	a.engine.cmdMu.Lock()
 	defer a.engine.cmdMu.Unlock()
 
 	c, err := describe(act)
 	if err != nil {
-		return err
+		return Alert{}, err
 	}
 	c.guarded = viewer
 	if viewer {
@@ -351,13 +356,13 @@ func (a *App) run(act config.Action, viewer bool, platform, user string) error {
 		}
 		a.mu.Unlock()
 		if err != nil {
-			return err
+			return Alert{}, err
 		}
 	}
 
 	applied, err := a.apply(c, -1)
 	if err != nil {
-		return err
+		return Alert{}, err
 	}
 
 	a.mu.Lock()
@@ -385,7 +390,7 @@ func (a *App) run(act config.Action, viewer bool, platform, user string) error {
 		r.timer = time.AfterFunc(time.Duration(act.DurationSec)*time.Second, func() { a.fireRevert(r, "effect ended") })
 		a.engine.reverts[r] = struct{}{}
 	}
-	return nil
+	return alert, nil
 }
 
 func (a *App) findAction(match func(config.Action) bool) (config.Action, bool) {
@@ -426,7 +431,7 @@ func (a *App) TestAction(id string) error {
 }
 
 func (a *App) runLogged(act config.Action, viewer bool, platform, user string) error {
-	err := a.run(act, viewer, platform, user)
+	alert, err := a.run(act, viewer, platform, user)
 	e := LogEntry{Platform: platform, User: user, Action: act.Name, OK: err == nil, Message: "done"}
 	if err != nil {
 		e.Message = err.Error()
@@ -436,6 +441,27 @@ func (a *App) runLogged(act config.Action, viewer bool, platform, user string) e
 		if viewer && err == nil && user != "" && user != "Anonymous" && user != hypeUser {
 			a.leaders[user]++
 		}
+		if viewer && err == nil {
+			a.announceActionLocked(alert)
+		}
 	})
 	return err
+}
+
+// LinkTrigger runs an action for a trigger link, under the same rules as a
+// reward redemption. The action is found by ID, or failing that by name.
+func (a *App) LinkTrigger(action, user string) error {
+	act, found := a.findAction(func(x config.Action) bool { return x.ID == action })
+	if !found {
+		act, found = a.findAction(func(x config.Action) bool {
+			return strings.EqualFold(strings.TrimSpace(x.Name), strings.TrimSpace(action))
+		})
+	}
+	if !found {
+		return errors.New("action not found")
+	}
+	if user = strings.TrimSpace(user); len(user) > 40 {
+		user = user[:40]
+	}
+	return a.runLogged(act, true, "link", user)
 }

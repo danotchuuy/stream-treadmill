@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -18,6 +19,8 @@ type programRun struct {
 	elapsed float64 // seconds of the current step, counted while moving
 	applied bool    // the current step's targets have been sent
 	last    time.Time
+	// cooldown marks the cool-down; stopAtEnd stops the belt after it.
+	cooldown, stopAtEnd bool
 }
 
 // ProgramStatus describes the running program for the panel and overlay.
@@ -36,6 +39,10 @@ type ProgramStatus struct {
 	InclinePct  float64 `json:"inclinePct"`
 	SetIncline  bool    `json:"setIncline"`
 	LockViewers bool    `json:"lockViewers"`
+	// Cooldown is true for the cool-down rather than a saved program, and
+	// StopAtEnd when the belt stops once it is over.
+	Cooldown  bool `json:"cooldown"`
+	StopAtEnd bool `json:"stopAtEnd"`
 	// The step after this one; HasNext is false on the last step.
 	HasNext        bool    `json:"hasNext"`
 	NextSpeedKmh   float64 `json:"nextSpeedKmh"`
@@ -56,6 +63,7 @@ func (a *App) programStatusLocked() *ProgramStatus {
 		RemainingSec: max(0, float64(cur.DurationSec)-p.elapsed), Waiting: !a.beltMovingLocked(),
 		SpeedKmh: cur.SpeedKmh, InclinePct: cur.InclinePct,
 		SetIncline: p.prog.SetIncline, LockViewers: p.prog.LockViewers,
+		Cooldown: p.cooldown, StopAtEnd: p.stopAtEnd,
 	}
 	next := p.step + 1
 	if next == len(p.prog.Steps) && (p.prog.Rounds == 0 || p.round+1 < p.prog.Rounds) {
@@ -118,30 +126,86 @@ func (a *App) StopProgram() {
 
 // SkipProgramStep moves on to the next step now.
 func (a *App) SkipProgramStep() error {
+	a.engine.cmdMu.Lock()
+	defer a.engine.cmdMu.Unlock()
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	if a.program == nil {
+		a.mu.Unlock()
 		return errors.New("no program is running")
 	}
-	a.advanceProgramLocked()
+	stop := a.advanceProgramLocked()
+	a.notifyLocked()
+	a.mu.Unlock()
+	if stop {
+		_ = a.beltCommandHeld("Stop treadmill", "program", "you")
+	}
+	return nil
+}
+
+// cooldownStep is about how long each step of the cool-down lasts.
+const cooldownStep = 30
+
+// StartCooldown eases the workout off: the speed steps down to the
+// configured end speed and the incline to level, viewers are locked out, and
+// at the end the belt stops (unless that is turned off).
+func (a *App) StartCooldown() error {
+	cd := a.Store.Get().Cooldown
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case a.dev == nil:
+		return errors.New("the treadmill is not connected")
+	case !a.beltMovingLocked():
+		return errors.New("the belt is stopped; there is nothing to cool down from")
+	}
+	now := time.Now()
+	speed, incline := a.st.SpeedKmh, a.st.InclinePct
+	if t := a.engine.speed; t != nil && now.Sub(t.at) < targetFresh {
+		speed = t.value
+	}
+	if t := a.engine.incline; t != nil && now.Sub(t.at) < targetFresh {
+		incline = t.value
+	}
+	end := min(cd.EndSpeedKmh, speed) // never speed up to cool down
+	n := max(1, int(math.Round(float64(cd.DurationSec)/cooldownStep)))
+	prog := config.Program{
+		ID: "cooldown", Name: "Cool-down", Rounds: 1, LockViewers: true,
+		// Only ever lower the incline, and only on a machine that has one.
+		SetIncline: a.engine.inclineSeen && incline > 0,
+	}
+	for i := 1; i <= n; i++ {
+		f := float64(i) / float64(n)
+		prog.Steps = append(prog.Steps, config.ProgramStep{
+			DurationSec: max(5, cd.DurationSec/n),
+			SpeedKmh:    math.Round((speed+(end-speed)*f)*10) / 10,
+			InclinePct:  math.Round(max(incline, 0)*(1-f)*2) / 2,
+		})
+	}
+	// Timed viewer effects end here; their undo would fight the cool-down.
+	a.cancelRevertsLocked()
+	a.endProgramLocked("replaced by the cool-down")
+	a.program = &programRun{prog: prog, last: now, cooldown: true, stopAtEnd: cd.StopAtEnd}
+	a.logLocked(LogEntry{Platform: "program", User: "you", Action: prog.Name, OK: true, Message: "started"})
 	a.notifyLocked()
 	return nil
 }
 
 // advanceProgramLocked moves to the next step, or ends the program after
-// its last round.
-func (a *App) advanceProgramLocked() {
+// its last round. It reports whether the belt is to be stopped now.
+func (a *App) advanceProgramLocked() (stop bool) {
 	p := a.program
 	p.step++
 	p.elapsed, p.applied = 0, false
 	if p.step < len(p.prog.Steps) {
-		return
+		return false
 	}
 	p.step = 0
 	p.round++
 	if p.prog.Rounds > 0 && p.round >= p.prog.Rounds {
 		a.endProgramLocked("finished")
+		return p.stopAtEnd
 	}
+	return false
 }
 
 // programLoop drives the running program for as long as the app runs.
@@ -174,8 +238,11 @@ func (a *App) programTick() {
 	}
 	if p.applied {
 		p.elapsed += dt
-		if p.elapsed >= float64(p.prog.Steps[p.step].DurationSec) {
-			a.advanceProgramLocked()
+		if p.elapsed >= float64(p.prog.Steps[p.step].DurationSec) && a.advanceProgramLocked() {
+			a.notifyLocked()
+			a.mu.Unlock()
+			_ = a.beltCommandHeld("Stop treadmill", "program", "you")
+			return
 		}
 	}
 	if a.program == nil || p.applied {
@@ -262,6 +329,8 @@ func (a *App) RunCommand(cmd string) error {
 		return a.NudgeIncline(0.5)
 	case "inclineDown":
 		return a.NudgeIncline(-0.5)
+	case "cooldown":
+		return a.StartCooldown()
 	case "viewerControl":
 		a.SetViewerControl(!a.Snapshot().ViewerControl)
 		return nil

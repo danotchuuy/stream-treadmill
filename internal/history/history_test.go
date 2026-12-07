@@ -73,3 +73,39 @@ func TestBrokenFileIsSetAside(t *testing.T) {
 		t.Fatal("the unreadable file should be kept as .broken")
 	}
 }
+
+func TestRecords(t *testing.T) {
+	s, _ := Open(t.TempDir())
+	day := func(d, h int) time.Time { return time.Date(2026, 11, d, h, 0, 0, 0, time.Local) }
+	// 2 November 2026 is a Monday.
+	add := func(id int64, start time.Time, m, sec float64, sim bool) {
+		if err := s.Upsert(Session{ID: id, Start: start, DistanceM: m, MovingSec: sec, Simulated: sim}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add(1, day(2, 9), 1000, 900, false)
+	add(2, day(3, 9), 2000, 1500, false)
+	add(3, day(3, 20), 500, 4000, false)
+	add(4, day(4, 9), 1000, 600, false)
+	add(5, day(8, 23), 4000, 1000, false) // Sunday: still the first week
+	add(6, day(9, 9), 3000, 1000, false)  // Monday: the second
+	add(7, day(10, 9), 99999, 99999, true)
+
+	r := s.Records(day(10, 12))
+	if r.Sessions != 6 || r.LongestM.Value != 4000 || r.LongestM.ID != 5 || r.LongestSec.ID != 3 {
+		t.Fatalf("bests: %+v", r)
+	}
+	if r.BestWeekM != 8500 || !r.BestWeekStart.Equal(day(2, 0)) || r.ThisWeekM != 3000 {
+		t.Fatalf("weeks: %+v", r)
+	}
+	if r.BestDayM != 4000 || r.BestStreak != 3 || r.CurrentStreak != 2 {
+		t.Fatalf("days and streaks: %+v", r)
+	}
+	// Two days without a session and the streak is over.
+	if r := s.Records(day(11, 12)); r.CurrentStreak != 0 || r.BestStreak != 3 {
+		t.Fatalf("lapsed streak: %+v", r)
+	}
+	if s.Longest(5) != 3000 {
+		t.Fatalf("longest except the current session: %v", s.Longest(5))
+	}
+}

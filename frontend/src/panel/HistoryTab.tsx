@@ -6,6 +6,7 @@ import {
   elevationUnit,
   formatDuration,
   openExternal,
+  Records,
   SeriesPoint,
   Session,
   speedUnit,
@@ -93,13 +94,98 @@ function SessionCharts({ session, u, run }: { session: Session; u: Units; run: T
   );
 }
 
-export function HistoryTab({ state, run }: TabProps) {
+function RecordTile({ label, value, unit, note }: { label: string; value: string; unit?: string; note?: string }) {
+  return (
+    <div className="tile">
+      <div className="tile-label">{label}</div>
+      <div className="tile-value">
+        {value}
+        {unit && <span className="tile-unit">{unit}</span>}
+      </div>
+      <div className="tile-note">{note || "\u00a0"}</div>
+    </div>
+  );
+}
+
+function RecordsCard({ r, u }: { r: Records; u: Units }) {
+  const day = (iso: string) => new Date(iso).toLocaleDateString([], { dateStyle: "medium" });
+  const days = (n: number) => `${n} day${n === 1 ? "" : "s"}`;
+  return (
+    <Card title="Records and streaks">
+      <div className="tiles records">
+        <RecordTile label="Longest session" value={toUserDistance(r.longestM.value, u).toFixed(2)} unit={distanceUnit(u)} note={day(r.longestM.start)} />
+        <RecordTile label="Longest time moving" value={formatDuration(r.longestSec.value)} note={day(r.longestSec.start)} />
+        <RecordTile label="Best day" value={toUserDistance(r.bestDayM, u).toFixed(2)} unit={distanceUnit(u)} note={day(r.bestDay)} />
+        <RecordTile
+          label="Best week"
+          value={toUserDistance(r.bestWeekM, u).toFixed(2)}
+          unit={distanceUnit(u)}
+          note={`Week of ${day(r.bestWeekStart)}`}
+        />
+        <RecordTile
+          label="This week"
+          value={toUserDistance(r.thisWeekM, u).toFixed(2)}
+          unit={distanceUnit(u)}
+          note={
+            r.thisWeekM >= r.bestWeekM
+              ? "Your best week so far"
+              : `${toUserDistance(r.bestWeekM - r.thisWeekM, u).toFixed(2)} ${distanceUnit(u)} short of your best`
+          }
+        />
+        <RecordTile
+          label="Day streak"
+          value={String(r.currentStreak)}
+          unit={r.currentStreak === 1 ? "day" : "days"}
+          note={`Best: ${days(r.bestStreak)}`}
+        />
+        {r.mostClimbM.value > 0 && (
+          <RecordTile
+            label="Most climb"
+            value={toUserElevation(r.mostClimbM.value, u).toFixed(0)}
+            unit={elevationUnit(u)}
+            note={day(r.mostClimbM.start)}
+          />
+        )}
+        {r.mostCaloriesKcal.value > 0 && (
+          <RecordTile label="Most calories" value={Math.round(r.mostCaloriesKcal.value).toString()} unit="kcal" note={day(r.mostCaloriesKcal.start)} />
+        )}
+      </div>
+      <p className="hint">
+        Simulated sessions do not count. A streak is days in a row with at least one session; it is still alive
+        today if you walked yesterday. Passing your longest session shows a “New record” alert on the overlay.
+      </p>
+    </Card>
+  );
+}
+
+export function HistoryTab({ state, config, run }: TabProps) {
   const [sessions, setSessions] = useState<Session[] | null>(null);
+  const [records, setRecords] = useState<Records | null>(null);
+  const [uploading, setUploading] = useState<number | null>(null);
+  const strava = state.strava.state === "connected";
   const [open, setOpen] = useState<number | null>(null);
   const [period, setPeriod] = useState<Period>("week");
   const [hover, setHover] = useState<number | null>(null);
   const u = state.units;
-  const load = useCallback(() => run(async () => setSessions(await api<Session[]>("GET", "/api/history"))), [run]);
+  const load = useCallback(
+    () =>
+      run(async () => {
+        setSessions(await api<Session[]>("GET", "/api/history"));
+        setRecords(await api<Records>("GET", "/api/history/records"));
+      }),
+    [run],
+  );
+  const upload = (s: Session) => {
+    setUploading(s.id);
+    run(async () => {
+      try {
+        await api("POST", `/api/history/${s.id}/strava`);
+      } finally {
+        setUploading(null);
+      }
+      await load();
+    });
+  };
   // The session in progress is saved every half minute; keep the list fresh.
   useEffect(() => {
     load();
@@ -146,6 +232,8 @@ export function HistoryTab({ state, run }: TabProps) {
         </Card>
       )}
 
+      {records && records.sessions > 0 && <RecordsCard r={records} u={u} />}
+
       <Card
         title="Sessions"
         aside={
@@ -163,7 +251,10 @@ export function HistoryTab({ state, run }: TabProps) {
         <p className="hint">
           A session runs from your first step to “Reset session” on the Dashboard, or to when the app closes. Anything
           under 50 metres is not recorded. “Activity file” saves one session as a TCX file through your browser, which
-          Strava, Garmin Connect and most training sites accept under “upload activity”.
+          Garmin Connect and most training sites accept under “upload activity”.{" "}
+          {strava
+            ? `“Upload to Strava” sends a finished session to your Strava account as a ${config.strava.sportType === "Run" ? "run" : "walk"}.`
+            : "Connect Strava on the Platforms tab to upload sessions there with one press."}
         </p>
         {sessions === null ? (
           <p className="hint">Loading…</p>
@@ -207,6 +298,22 @@ export function HistoryTab({ state, run }: TabProps) {
                       >
                         Activity file
                       </button>
+                      {s.stravaId ? (
+                        <button className="link" onClick={() => openExternal(`https://www.strava.com/activities/${s.stravaId}`)}>
+                          View on Strava
+                        </button>
+                      ) : (
+                        strava && (
+                          <button
+                            className="link"
+                            disabled={uploading !== null || s.id === state.sessionId}
+                            title={s.id === state.sessionId ? "Still going: press Reset session on the Dashboard first" : undefined}
+                            onClick={() => upload(s)}
+                          >
+                            {uploading === s.id ? "Uploading…" : "Upload to Strava"}
+                          </button>
+                        )
+                      )}
                       <button
                         className="link"
                         onClick={() => {

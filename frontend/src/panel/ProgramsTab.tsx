@@ -9,15 +9,18 @@ function totalSeconds(p: Program): number | null {
 
 export function ProgramsTab({ state, config, setConfig, run }: TabProps) {
   const [draft, setDraft] = useState<Program[]>(config.programs);
+  const [cool, setCool] = useState(config.cooldown);
   useEffect(() => setDraft(config.programs), [config.programs]);
-  const dirty = JSON.stringify(draft) !== JSON.stringify(config.programs);
+  useEffect(() => setCool(config.cooldown), [config.cooldown]);
+  const dirty =
+    JSON.stringify(draft) !== JSON.stringify(config.programs) || JSON.stringify(cool) !== JSON.stringify(config.cooldown);
   const u = config.units;
   const running = state.program;
 
   const patch = (id: string, p: Partial<Program>) => setDraft(draft.map((x) => (x.id === id ? { ...x, ...p } : x)));
   const patchStep = (prog: Program, i: number, p: Partial<ProgramStep>) =>
     patch(prog.id, { steps: prog.steps.map((s, j) => (j === i ? { ...s, ...p } : s)) });
-  const save = () => run(async () => setConfig(await api<Config>("PUT", "/api/config", { ...config, programs: draft })));
+  const save = () => run(async () => setConfig(await api<Config>("PUT", "/api/config", { ...config, programs: draft, cooldown: cool })));
   const add = () =>
     setDraft([
       ...draft,
@@ -153,11 +156,49 @@ export function ProgramsTab({ state, config, setConfig, run }: TabProps) {
           </Card>
         );
       })}
+      <Card title="Cool-down" aside={<span className="muted">The “Cool down” button on the Dashboard</span>}>
+        <div className="row">
+          <label className="field">
+            Lasts (minutes)
+            <Num
+              step={0.5}
+              min={0.5}
+              value={cool.durationSec / 60}
+              onChange={(v) => setCool({ ...cool, durationSec: Math.round(Math.min(30, Math.max(0.5, v)) * 60) })}
+            />
+          </label>
+          <label className="field">
+            Ends at ({speedUnit(u)})
+            <Num
+              step={0.1}
+              min={0}
+              value={toUserSpeed(cool.endSpeedKmh, u)}
+              onChange={(v) => setCool({ ...cool, endSpeedKmh: fromUserSpeed(Math.max(0, v), u) })}
+            />
+          </label>
+          <label className="check">
+            <input type="checkbox" checked={cool.stopAtEnd} onChange={(e) => setCool({ ...cool, stopAtEnd: e.target.checked })} />
+            Stop the belt when it is over
+          </label>
+        </div>
+        <p className="hint">
+          From whatever speed you are at, the app steps down to the end speed about every half minute, and lowers the
+          incline to level on a treadmill with a motorised incline. Viewer rewards are hidden meanwhile and timed
+          effects end. It never goes below your minimum speed from Settings, and never speeds you up. You can also
+          bind it to a keyboard shortcut in Settings.
+        </p>
+      </Card>
       <div className="row sticky">
         <button onClick={add}>Add program</button>
         <span className="grow" />
         {dirty && <span className="muted">Unsaved changes</span>}
-        <button disabled={!dirty} onClick={() => setDraft(config.programs)}>
+        <button
+          disabled={!dirty}
+          onClick={() => {
+            setDraft(config.programs);
+            setCool(config.cooldown);
+          }}
+        >
           Discard
         </button>
         <button className="primary" disabled={!dirty} onClick={save}>

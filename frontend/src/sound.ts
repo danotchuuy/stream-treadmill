@@ -84,6 +84,6 @@ export function useAlertSound(alerts: Alert[], sound: AlertSound, volume: number
     }
     const fresh = alerts.filter((a) => a.id > seen.current!);
     seen.current = newest;
-    if (fresh.length > 0) playAlert(sound, volume, fresh[fresh.length - 1].applied > 0);
+    if (fresh.length > 0) playAlert(sound, volume, fresh[fresh.length - 1].kind !== "" || fresh[fresh.length - 1].applied > 0);
   }, [alerts, sound, volume]);
 }

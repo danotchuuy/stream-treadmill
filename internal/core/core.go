@@ -15,6 +15,7 @@ import (
 	"github.com/danotchuuy/stream-treadmill/internal/ftms"
 	"github.com/danotchuuy/stream-treadmill/internal/history"
 	"github.com/danotchuuy/stream-treadmill/internal/kick"
+	"github.com/danotchuuy/stream-treadmill/internal/strava"
 	"github.com/danotchuuy/stream-treadmill/internal/treadmill"
 	"github.com/danotchuuy/stream-treadmill/internal/twitch"
 )
@@ -77,6 +78,10 @@ type State struct {
 	Scan   ScanState     `json:"scan"`
 	Twitch twitch.Status `json:"twitch"`
 	Kick   kick.Status   `json:"kick"`
+	Strava strava.Status `json:"strava"`
+	// SessionID identifies the session in progress in the history; 0
+	// before the first step.
+	SessionID int64 `json:"sessionId"`
 	// AutoReconnect: connect to the remembered devices when the app starts.
 	AutoReconnect bool `json:"autoReconnect"`
 	// RetryOnDrop: reconnect by itself after a dropped connection.
@@ -130,11 +135,19 @@ type App struct {
 	leaders   map[string]int
 	hypeLevel int // highest level acted on in the current hype train
 
+	// say posts an announcement in chat; tests replace it.
+	say func(text string)
+
+	Strava   *strava.Client
+	uploadMu sync.Mutex // one Strava upload at a time
+
 	engine  engine
 	rewards rewardSync
 }
 
-func New(store *config.Store, kickRedirect string) *App {
+// New builds the app. redirectBase is where the sign-in callbacks of Kick and
+// Strava are served, such as "http://localhost:47821/api".
+func New(store *config.Store, redirectBase string) *App {
 	a := &App{Store: store, ble: treadmill.NewBLE(), subs: map[chan struct{}]struct{}{}, chatLast: map[string]time.Time{}}
 	a.retries, a.leaders = map[string]*retry{}, map[string]int{}
 	hist, err := history.Open(store.Dir())
@@ -159,7 +172,7 @@ func New(store *config.Store, kickRedirect string) *App {
 		},
 	}
 	a.Kick = &kick.Client{
-		Store: store, RedirectURI: kickRedirect,
+		Store: store, RedirectURI: redirectBase + "/kick/callback",
 		Handle: func(id, title, user string) (bool, bool, string) {
 			return a.Redeem("kick", id, title, user)
 		},
@@ -168,6 +181,15 @@ func New(store *config.Store, kickRedirect string) *App {
 			a.update(func(st *State) { st.Kick = s })
 		},
 	}
+	a.say = a.sayInChat
+	a.Strava = &strava.Client{
+		Store: store, RedirectURI: redirectBase + "/strava/callback",
+		OnStatus: func(s strava.Status) {
+			diag.Printf("strava: %s user=%q error=%q", s.State, s.User, s.Error)
+			a.update(func(st *State) { st.Strava = s })
+		},
+	}
+	a.st.Strava.State = "disconnected"
 	return a
 }
 
@@ -175,6 +197,8 @@ func New(store *config.Store, kickRedirect string) *App {
 func (a *App) Start() {
 	a.Twitch.Start()
 	a.Kick.Start()
+	a.Strava.Start()
+	go a.autoUpload()
 	go a.rewardLoop()
 	go a.totalLoop()
 	go a.programLoop()
@@ -245,6 +269,9 @@ func (a *App) Snapshot() State {
 	s.Units, s.Overlay = cfg.Units, cfg.Overlay
 	s.Treadmill.Remembered, s.HRM.Remembered = cfg.Devices.Treadmill.Name, cfg.Devices.HRM.Name
 	s.AutoReconnect, s.RetryOnDrop = cfg.Devices.AutoReconnect, !cfg.Devices.NoRetry
+	if !a.sess.start.IsZero() {
+		s.SessionID = a.sess.start.UnixMilli()
+	}
 	s.Program = a.programStatusLocked()
 	s.Leaders = a.leadersLocked()
 	s.Actions = make(map[string]ActionStatus, len(cfg.Actions))
@@ -340,6 +367,7 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 	if moving && dt > 0 {
 		a.sess.addLocked(now, dt, a.st.HeartRate, a.st.Treadmill.Simulated)
 		a.sess.recordLocked(now, &a.st)
+		a.milestonesLocked(cfg)
 	}
 	a.notifyLocked()
 }
@@ -654,6 +682,7 @@ func (a *App) ResetSession() {
 		a.sess = sessionStats{}
 		clear(a.leaders)
 	})
+	go a.autoUpload()
 }
 
 // ResetTotal zeroes the lifetime distance.

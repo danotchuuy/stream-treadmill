@@ -39,6 +39,14 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         hypeLevel: 0,
       },
     ]);
+  const [copied, setCopied] = useState("");
+  const link = (a: Action) => `${config.triggerUrl}${encodeURIComponent(a.id)}?key=${config.triggerKey}`;
+  const copyLink = (a: Action) =>
+    run(async () => {
+      await navigator.clipboard.writeText(link(a));
+      setCopied(a.id);
+      setTimeout(() => setCopied(""), 1500);
+    });
   const createReward = (a: Action, platform: "twitch" | "kick") =>
     run(async () => setConfig(await api<Config>("POST", `/api/actions/${a.id}/reward`, { platform })));
 
@@ -149,6 +157,9 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
               >
                 {a.kickRewardId ? "Kick reward created" : "Create Kick reward"}
               </button>
+              <button disabled={dirty} title={link(a)} onClick={() => copyLink(a)}>
+                {copied === a.id ? "Copied" : "Copy trigger link"}
+              </button>
               <span className="grow" />
               <button className="danger" onClick={() => setDraft(draft.filter((x) => x.id !== a.id))}>
                 Remove
@@ -157,6 +168,28 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
           </Card>
         );
       })}
+      <Card title="Trigger links for other tools">
+        <p className="hint">
+          Every action has a link that runs it when another program on this PC fetches it: Streamer.bot (“Fetch
+          URL”), Mix It Up (“Web request”), SAMMI, or a Stream Deck “Website” key with “GET request in background”
+          ticked. Use “Copy trigger link” on the action. Add <code>&amp;user=Name</code> to say who set it off; that
+          name appears in the alert, the activity log and the leaderboard. A link follows the same rules as a viewer
+          reward: viewer control must be on, cooldowns and safety limits apply, and it can never start the belt. The
+          link only works from this PC and contains a secret key; if it gets out, make a new key and the old links
+          stop working.
+        </p>
+        <div className="row">
+          <button
+            onClick={() => {
+              if (window.confirm("Make a new key? Every trigger link you have copied so far will stop working.")) {
+                run(async () => setConfig(await api<Config>("POST", "/api/trigger-key")));
+              }
+            }}
+          >
+            Make a new key
+          </button>
+        </div>
+      </Card>
       <div className="row sticky">
         <button onClick={add}>Add action</button>
         <span className="grow" />

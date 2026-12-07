@@ -572,3 +572,21 @@ input[type="color"] {
 .hotkeys input {
   width: 100%;
 }
+
+.tile-note {
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.tiles.records {
+  margin-bottom: 4px;
+}
+
+.tiles.records .tile {
+  background: transparent;
+}
+
+.tiles.records .tile-value {
+  font-size: 24px;
+}

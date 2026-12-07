@@ -112,6 +112,10 @@ func (a *App) setHeartRateLocked(bpm, limit int) {
 type Alert struct {
 	ID   int64 `json:"id"`
 	AtMs int64 `json:"atMs"`
+	// Kind is empty for a viewer action. For a goal or record alert, Text
+	// is the whole announcement and the fields below are unused.
+	Kind string `json:"kind"`
+	Text string `json:"text"`
 	// EndsMs is when a timed effect is undone; 0 for a lasting change. It
 	// moves up to "now" when the effect is cancelled or ended early.
 	EndsMs   int64  `json:"endsMs"`
@@ -148,6 +152,13 @@ type sessionStats struct {
 	// and the activity file export.
 	series    []history.Point
 	lastPoint time.Time
+	// For milestones: whole miles or kilometres passed, the goal already
+	// announced, and the longest earlier session, to notice a new record.
+	units      int
+	goalDone   float64
+	best       float64
+	bestKnown  bool
+	recordDone bool
 }
 
 const (

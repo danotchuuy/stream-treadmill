@@ -4,6 +4,9 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -166,6 +169,19 @@ type publicConfig struct {
 		HasSecret   bool   `json:"hasSecret"`
 		RedirectURI string `json:"redirectUri"`
 	} `json:"kick"`
+	Cooldown config.Cooldown `json:"cooldown"`
+	Strava   struct {
+		ClientID    string `json:"clientId"`
+		HasSecret   bool   `json:"hasSecret"`
+		RedirectURI string `json:"redirectUri"`
+		// AutoUpload and SportType are settings; the rest is read-only.
+		AutoUpload bool   `json:"autoUpload"`
+		SportType  string `json:"sportType"`
+	} `json:"strava"`
+	// TriggerURL is the trigger link without the action: append an action's
+	// ID and "?key=" + TriggerKey. Read-only.
+	TriggerURL string `json:"triggerUrl"`
+	TriggerKey string `json:"triggerKey"`
 	OverlayURL string `json:"overlayUrl"`
 }
 
@@ -174,8 +190,12 @@ func (s *Server) publicConfig() publicConfig {
 	p := publicConfig{
 		Units: c.Units, Limits: c.Limits, Overlay: c.Overlay, Actions: c.Actions,
 		Profile: c.Profile, Chat: c.Chat, CloseToTray: c.CloseToTray, ChatCommands: core.ChatCommands(),
-		AppSound: c.AppSound, Programs: c.Programs, Hotkeys: c.Hotkeys,
+		AppSound: c.AppSound, Programs: c.Programs, Hotkeys: c.Hotkeys, Cooldown: c.Cooldown,
+		TriggerURL: s.BaseURL() + "/api/trigger/", TriggerKey: c.TriggerKey,
 	}
+	p.Strava.ClientID, p.Strava.HasSecret = c.Strava.ClientID, c.Strava.ClientSecret != ""
+	p.Strava.RedirectURI = s.RedirectBase() + "/strava/callback"
+	p.Strava.AutoUpload, p.Strava.SportType = c.Strava.AutoUpload, c.Strava.SportType
 	if p.Programs == nil {
 		p.Programs = []config.Program{}
 	}
@@ -193,9 +213,24 @@ func (s *Server) publicConfig() publicConfig {
 	return p
 }
 
+// RedirectBase is where the platforms' sign-in callbacks are served.
+func (s *Server) RedirectBase() string {
+	return fmt.Sprintf("http://localhost:%d/api", s.Port)
+}
+
 // KickRedirectURI is the callback to register in the Kick developer app.
-func (s *Server) KickRedirectURI() string {
-	return fmt.Sprintf("http://localhost:%d/api/kick/callback", s.Port)
+func (s *Server) KickRedirectURI() string { return s.RedirectBase() + "/kick/callback" }
+
+// ensureTriggerKey creates the secret for trigger links, or replaces it.
+func (s *Server) ensureTriggerKey(replace bool) error {
+	if !replace && s.App.Store.Get().TriggerKey != "" {
+		return nil
+	}
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		return err
+	}
+	return s.App.Store.Update(func(c *config.Config) { c.TriggerKey = hex.EncodeToString(b) })
 }
 
 func validate(c *config.Config) error {
@@ -260,6 +295,12 @@ func validate(c *config.Config) error {
 			}
 		}
 	}
+	if cd := c.Cooldown; cd.DurationSec < 30 || cd.DurationSec > 1800 || cd.EndSpeedKmh < 0.5 || cd.EndSpeedKmh > 25 {
+		return errors.New("the cool-down must last 30 seconds to 30 minutes and end at 0.5 to 25 km/h")
+	}
+	if !slices.Contains(config.StravaSports, c.Strava.SportType) {
+		return errors.New("the Strava activity type must be Walk or Run")
+	}
 	for cmd, combo := range c.Hotkeys {
 		if !slices.Contains(hotkey.Commands, cmd) {
 			return fmt.Errorf("unknown hotkey command %q", cmd)
@@ -308,6 +349,9 @@ func validateOverlay(o *config.Overlay) error {
 
 func (s *Server) Handler() http.Handler {
 	app := s.App
+	if err := s.ensureTriggerKey(false); err != nil {
+		diag.Printf("trigger links: could not create the key: %v", err)
+	}
 	api := http.NewServeMux()
 	handle := func(pattern string, h handler) {
 		api.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -345,7 +389,16 @@ func (s *Server) Handler() http.Handler {
 		next := config.Config{
 			Units: in.Units, Limits: in.Limits, Overlay: in.Overlay, Actions: in.Actions,
 			Profile: in.Profile, Chat: in.Chat, CloseToTray: in.CloseToTray,
-			AppSound: in.AppSound, Programs: in.Programs, Hotkeys: in.Hotkeys,
+			AppSound: in.AppSound, Programs: in.Programs, Hotkeys: in.Hotkeys, Cooldown: in.Cooldown,
+			Strava: config.Strava{AutoUpload: in.Strava.AutoUpload, SportType: in.Strava.SportType},
+		}
+		// Pages loaded by a build without these settings leave them out.
+		def := config.Default()
+		if next.Cooldown == (config.Cooldown{}) {
+			next.Cooldown = app.Store.Get().Cooldown
+		}
+		if next.Strava.SportType == "" {
+			next.Strava.SportType = def.Strava.SportType
 		}
 		if err := validate(&next); err != nil {
 			return err
@@ -449,6 +502,97 @@ func (s *Server) Handler() http.Handler {
 		app.StopProgram()
 		return ok(w)
 	})
+	handle("POST /api/program/cooldown", func(w http.ResponseWriter, r *http.Request) error {
+		if err := app.StartCooldown(); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+
+	// Trigger links: other tools (Streamer.bot, Mix It Up, a Stream Deck
+	// "open website" key) fetch one to run an action. A plain GET, so the
+	// secret key in the link stands in for the checks other calls rely on.
+	api.HandleFunc("GET /api/trigger/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		q := r.URL.Query()
+		key := app.Store.Get().TriggerKey
+		if key == "" || subtle.ConstantTimeCompare([]byte(q.Get("key")), []byte(key)) != 1 {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "wrong or missing key"})
+			return
+		}
+		if err := app.LinkTrigger(r.PathValue("id"), q.Get("user")); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+	})
+	handle("POST /api/trigger-key", func(w http.ResponseWriter, r *http.Request) error {
+		if err := s.ensureTriggerKey(true); err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, s.publicConfig())
+		return nil
+	})
+
+	handle("GET /api/history/records", func(w http.ResponseWriter, r *http.Request) error {
+		writeJSON(w, http.StatusOK, app.History.Records(time.Now()))
+		return nil
+	})
+	handle("POST /api/history/{id}/strava", func(w http.ResponseWriter, r *http.Request) error {
+		id, _ := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		ctx, cancel := context.WithTimeout(r.Context(), 90*time.Second)
+		defer cancel()
+		activity, err := app.UploadSession(ctx, id)
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]int64{"stravaId": activity})
+		return nil
+	})
+	handle("POST /api/strava/login", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			ClientID     string `json:"clientId"`
+			ClientSecret string `json:"clientSecret"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		err := app.Store.Update(func(c *config.Config) {
+			if v := strings.TrimSpace(in.ClientID); v != "" {
+				c.Strava.ClientID = v
+			}
+			if v := strings.TrimSpace(in.ClientSecret); v != "" {
+				c.Strava.ClientSecret = v
+			}
+		})
+		if err != nil {
+			return err
+		}
+		u, err := app.Strava.Login()
+		if err != nil {
+			return err
+		}
+		writeJSON(w, http.StatusOK, map[string]string{"url": u})
+		return nil
+	})
+	handle("POST /api/strava/logout", func(w http.ResponseWriter, r *http.Request) error {
+		app.Strava.Logout()
+		return ok(w)
+	})
+	// The browser lands here after the user approves the app on Strava.
+	api.HandleFunc("GET /api/strava/callback", func(w http.ResponseWriter, r *http.Request) {
+		msg := "Strava is connected. You can close this tab and return to Stream Treadmill."
+		q := r.URL.Query()
+		if e := q.Get("error"); e != "" {
+			app.Strava.Cancel()
+			msg = "Strava sign-in was cancelled: " + e
+		} else if err := app.Strava.Callback(q.Get("code"), q.Get("state"), q.Get("scope")); err != nil {
+			msg = "Strava sign-in failed: " + err.Error()
+		}
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprintf(w, `<!doctype html><meta charset="utf-8"><title>Stream Treadmill</title><body style="font:16px system-ui;margin:3rem"><p>%s</p>`, html.EscapeString(msg))
+	})
+
 	handle("POST /api/program/skip", func(w http.ResponseWriter, r *http.Request) error {
 		if err := app.SkipProgramStep(); err != nil {
 			return err
@@ -823,6 +967,12 @@ func copySettings(dst, src *config.Config) {
 	dst.Units, dst.Limits, dst.Overlay, dst.Actions = src.Units, src.Limits, src.Overlay, src.Actions
 	dst.Profile, dst.Chat, dst.CloseToTray = src.Profile, src.Chat, src.CloseToTray
 	dst.AppSound, dst.Programs, dst.Hotkeys = src.AppSound, src.Programs, src.Hotkeys
+	dst.Cooldown, dst.Strava.SportType = src.Cooldown, src.Strava.SportType
+	// Automatic uploads cover sessions from the moment they are turned on.
+	if src.Strava.AutoUpload && !dst.Strava.AutoUpload {
+		dst.Strava.AutoSince = time.Now()
+	}
+	dst.Strava.AutoUpload = src.Strava.AutoUpload
 }
 
 // backupFile is the app's settings and history in one file. It deliberately
@@ -844,6 +994,8 @@ func (s *Server) backup() backupFile {
 	// Application IDs are not secret; tokens and the Kick secret stay behind.
 	c.Twitch = config.Twitch{ClientID: c.Twitch.ClientID}
 	c.Kick = config.Kick{ClientID: c.Kick.ClientID}
+	c.Strava = config.Strava{ClientID: c.Strava.ClientID, AutoUpload: c.Strava.AutoUpload, SportType: c.Strava.SportType}
+	c.TriggerKey = ""
 	b := backupFile{App: backupApp, Version: 1, Created: time.Now(), Config: c, History: s.App.History.List(), Series: map[string][]history.Point{}}
 	for _, x := range b.History {
 		if pts := s.App.History.Series(x.ID); len(pts) > 0 {
@@ -863,6 +1015,13 @@ func (s *Server) restore(b *backupFile) error {
 	if b.Config.Overlay.AlertSound == "" { // backups from before sounds existed
 		b.Config.Overlay.AlertSound = "off"
 	}
+	// Backups from before the cool-down and Strava existed.
+	if b.Config.Cooldown == (config.Cooldown{}) {
+		b.Config.Cooldown = config.Default().Cooldown
+	}
+	if b.Config.Strava.SportType == "" {
+		b.Config.Strava.SportType = config.Default().Strava.SportType
+	}
 	if err := validate(&b.Config); err != nil {
 		return fmt.Errorf("the backup's settings are not valid: %w", err)
 	}
@@ -877,6 +1036,9 @@ func (s *Server) restore(b *backupFile) error {
 		}
 		if c.Kick.ClientID == "" {
 			c.Kick.ClientID = b.Config.Kick.ClientID
+		}
+		if c.Strava.ClientID == "" {
+			c.Strava.ClientID = b.Config.Strava.ClientID
 		}
 	})
 	if err != nil {

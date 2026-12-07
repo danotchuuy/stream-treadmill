@@ -18,7 +18,7 @@ func TestGuardAndRoutes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{Port: 47821, App: core.New(store, ""), Assets: fstest.MapFS{
+	s := &Server{Port: 47821, App: core.New(store, "http://localhost:47821/api"), Assets: fstest.MapFS{
 		"index.html":   {Data: []byte("panel")},
 		"overlay.html": {Data: []byte("overlay")},
 	}}
@@ -151,10 +151,74 @@ func TestGuardAndRoutes(t *testing.T) {
 		t.Error("hotkeys endpoint")
 	}
 
+	// Trigger links need their key, and obey viewer control like a viewer.
+	key := store.Get().TriggerKey
+	if len(key) != 32 || strings.Contains(backup, key) {
+		t.Fatalf("trigger key %q missing, or it leaked into the backup", key)
+	}
+	for path, want := range map[string]int{
+		"/api/trigger/speed-up":                   403,
+		"/api/trigger/speed-up?key=wrong":         403,
+		"/api/trigger/nope?key=" + key:            400,
+		"/api/trigger/speed-up?user=A&key=" + key: 400, // no treadmill connected
+	} {
+		if got := do("GET", path, "", nil).Code; got != want {
+			t.Errorf("%s: got %d, want %d", path, got, want)
+		}
+	}
+	if w := do("GET", "/api/trigger/speed-up?key="+key, "", map[string]string{"Origin": "https://evil.example"}); w.Code != 403 {
+		t.Errorf("trigger link from a foreign page: %d", w.Code)
+	}
+	if do("POST", "/api/trigger-key", `{}`, json).Code != 200 || store.Get().TriggerKey == key {
+		t.Error("the trigger key was not replaced")
+	}
+	if do("GET", "/api/trigger/speed-up?key="+key, "", nil).Code != 403 {
+		t.Error("the old trigger key still works")
+	}
+
+	rec := do("GET", "/api/history/records", "", nil)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"longestM":{"value":5000,"id":42`) {
+		t.Errorf("records: %d %s", rec.Code, rec.Body)
+	}
+	if do("POST", "/api/program/cooldown", `{}`, json).Code != 400 { // no treadmill
+		t.Error("a cool-down started without a treadmill")
+	}
+	cfg = do("GET", "/api/config", "", nil).Body.String()
+	for _, bad := range []string{
+		strings.Replace(cfg, `"sportType":"Walk"`, `"sportType":"Swim"`, 1),
+		strings.Replace(cfg, `"cooldown":{"durationSec":180`, `"cooldown":{"durationSec":5`, 1),
+	} {
+		if bad == cfg || do("PUT", "/api/config", bad, json).Code != 400 {
+			t.Errorf("an invalid setting was accepted: %.80s", bad)
+		}
+	}
+	auto := strings.Replace(cfg, `"autoUpload":false`, `"autoUpload":true`, 1)
+	if do("PUT", "/api/config", auto, json).Code != 200 || !store.Get().Strava.AutoUpload || time.Since(store.Get().Strava.AutoSince) > time.Minute {
+		t.Error("automatic uploads were not turned on from now")
+	}
+	// Strava: nothing to sign in with yet, then a sign-in link, and a
+	// callback that does not belong to it is turned away.
+	if do("POST", "/api/strava/login", `{}`, json).Code != 400 {
+		t.Error("Strava sign-in began without an application")
+	}
+	login := do("POST", "/api/strava/login", `{"clientId":"123","clientSecret":"str4va"}`, json)
+	if login.Code != 200 || !strings.Contains(login.Body.String(), "redirect_uri=http%3A%2F%2Flocalhost%3A47821%2Fapi%2Fstrava%2Fcallback") || !strings.Contains(login.Body.String(), "scope=activity%3Awrite") {
+		t.Errorf("Strava sign-in link: %d %s", login.Code, login.Body)
+	}
+	if w := do("GET", "/api/strava/callback?code=c&state=forged&scope=activity:write", "", nil); !strings.Contains(w.Body.String(), "sign-in failed") {
+		t.Errorf("forged Strava callback: %s", w.Body)
+	}
+	if do("POST", "/api/history/42/strava", `{}`, json).Code != 400 || do("POST", "/api/strava/logout", `{}`, json).Code != 200 {
+		t.Error("Strava upload without a sign-in, or sign-out")
+	}
+
 	// Credentials never leave through the config endpoint.
-	_ = store.Update(func(c *config.Config) { c.Kick.ClientSecret, c.Twitch.AccessToken = "s3cret", "t0ken" })
+	_ = store.Update(func(c *config.Config) {
+		c.Kick.ClientSecret, c.Twitch.AccessToken = "s3cret", "t0ken"
+		c.Strava.ClientSecret, c.Strava.RefreshToken = "str4va", "str4va-refresh"
+	})
 	body := do("GET", "/api/config", "", nil).Body.String()
-	if strings.Contains(body, "s3cret") || strings.Contains(body, "t0ken") {
+	if strings.Contains(body, "s3cret") || strings.Contains(body, "t0ken") || strings.Contains(body, "str4va") {
 		t.Fatal("config endpoint leaked a credential")
 	}
 	if w := do("GET", "/api/state", "", nil); w.Code != http.StatusOK || strings.Contains(w.Body.String(), "t0ken") {

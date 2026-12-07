@@ -39,6 +39,13 @@ const ALERT_MS = 8000;
 const alertEnd = (a: Alert) => a.endsMs || a.atMs + ALERT_MS;
 
 function AlertBox({ alert: a, now, state }: { alert: Alert; now: number; state: LiveState }) {
+  if (a.kind) {
+    return (
+      <div className={`alert alert-${a.kind}`}>
+        <div className="alert-text">{a.text}</div>
+      </div>
+    );
+  }
   const left = Math.max(0, alertEnd(a) - now);
   const who = a.platform === "test" ? "Test" : a.user;
   return (
@@ -75,7 +82,11 @@ function ProgramBox({ state }: { state: LiveState }) {
       </div>
       <div className="program-now">{target(p.speedKmh, p.inclinePct)}</div>
       <div className="program-next">
-        {p.hasNext ? `Next: ${target(p.nextSpeedKmh, p.nextInclinePct)}` : "Last step"}
+        {p.hasNext
+          ? `Next: ${target(p.nextSpeedKmh, p.nextInclinePct)}`
+          : p.cooldown && p.stopAtEnd
+            ? "Then the belt stops"
+            : "Last step"}
       </div>
     </div>
   );

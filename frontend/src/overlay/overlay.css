@@ -150,6 +150,13 @@
   white-space: nowrap;
 }
 
+.overlay-root .alert-text {
+  max-width: 22em;
+  font-size: 1.3em;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
 .overlay-root .alert-time {
   font-size: 0.7em;
   color: var(--ov-label, #a9b4c7);

@@ -140,6 +140,14 @@ export function Dashboard({ state, config, run }: TabProps) {
           <button className="stop" disabled={!connected} onClick={() => run(() => api("POST", "/api/treadmill/stop"))}>
             Stop
           </button>
+          <span className="grow" />
+          <button
+            disabled={!connected || !moving || !!state.program?.cooldown}
+            title="Ease the speed and incline down over a few minutes"
+            onClick={() => run(() => api("POST", "/api/program/cooldown"))}
+          >
+            {state.program?.cooldown ? "Cooling down…" : "Cool down"}
+          </button>
         </div>
         <div className="row">
           <span className="row-label">Speed</span>
@@ -160,8 +168,10 @@ export function Dashboard({ state, config, run }: TabProps) {
         <p className="hint">
           Speed and incline changes stay inside the safety limits from Settings. Start begins at the treadmill’s own
           starting speed. Pause is for breaks: it halts the belt but keeps the treadmill’s session, and viewer rewards
-          are hidden until you resume. Only you can start, pause or stop the belt; viewers never can. “Reset session”
-          files the session under History and zeroes its distance, time, calories and climb.
+          are hidden until you resume. Only you can start, pause or stop the belt; viewers never can. “Cool down”
+          steps the speed and incline down over {formatDuration(config.cooldown.durationSec)}, with viewer rewards
+          hidden{config.cooldown.stopAtEnd ? ", then stops the belt" : ""}; adjust it on the Programs tab. “Reset
+          session” files the session under History and zeroes its distance, time, calories and climb.
         </p>
       </Card>
 
@@ -179,10 +189,13 @@ export function Dashboard({ state, config, run }: TabProps) {
               {state.program.waiting
                 ? "waiting for the belt (press Start)"
                 : `${formatDuration(Math.ceil(state.program.remainingSec))} left`}
+              {state.program.cooldown && !state.program.hasNext && state.program.stopAtEnd && ", then the belt stops"}
             </p>
             <div className="row">
               <button onClick={() => run(() => api("POST", "/api/program/skip"))}>Skip to next step</button>
-              <button onClick={() => run(() => api("POST", "/api/program/stop"))}>Stop program</button>
+              <button onClick={() => run(() => api("POST", "/api/program/stop"))}>
+                {state.program.cooldown ? "Cancel cool-down" : "Stop program"}
+              </button>
             </div>
           </>
         ) : config.programs.length === 0 ? (

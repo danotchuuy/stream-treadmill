@@ -36,6 +36,9 @@ export interface Alert {
   atMs: number;
   /** When a timed effect ends; 0 for a lasting change. */
   endsMs: number;
+  /** "" for a viewer action; "goal" or "record" alerts carry only `text`. */
+  kind: "" | "goal" | "record";
+  text: string;
   platform: string;
   user: string;
   action: string;
@@ -61,6 +64,9 @@ export interface ProgramStatus {
   inclinePct: number;
   setIncline: boolean;
   lockViewers: boolean;
+  /** The cool-down rather than a saved program; stopAtEnd: the belt stops after it. */
+  cooldown: boolean;
+  stopAtEnd: boolean;
   hasNext: boolean;
   nextSpeedKmh: number;
   nextInclinePct: number;
@@ -104,6 +110,30 @@ export interface Session {
   avgHeartRate: number;
   maxHeartRate: number;
   simulated: boolean;
+  /** The Strava activity this session was uploaded as, if it was. */
+  stravaId?: number;
+}
+
+/** A personal best and the session that holds it. */
+export interface Best {
+  value: number;
+  id: number;
+  start: string;
+}
+
+export interface Records {
+  sessions: number;
+  longestM: Best;
+  longestSec: Best;
+  mostClimbM: Best;
+  mostCaloriesKcal: Best;
+  bestWeekM: number;
+  bestWeekStart: string;
+  thisWeekM: number;
+  bestDayM: number;
+  bestDay: string;
+  currentStreak: number;
+  bestStreak: number;
 }
 
 export interface LogEntry {
@@ -180,6 +210,9 @@ export interface LiveState {
   scan: { kind: string; running: boolean; error: string; devices: FoundDevice[] };
   twitch: PlatformStatus;
   kick: PlatformStatus;
+  strava: PlatformStatus;
+  /** The session in progress, as its ID in the history; 0 before the first step. */
+  sessionId: number;
   log: LogEntry[];
   /** Per action ID: whether viewers can use it right now, and if not, why. */
   actions: Record<string, { available: boolean; reason: string }>;
@@ -231,7 +264,12 @@ export interface Config {
   overlay: OverlayOptions;
   actions: Action[];
   profile: Profile;
-  chat: { enabled: boolean };
+  chat: { enabled: boolean; announceActions: boolean; announceMilestones: boolean };
+  cooldown: { durationSec: number; endSpeedKmh: number; stopAtEnd: boolean };
+  strava: { clientId: string; hasSecret: boolean; redirectUri: string; autoUpload: boolean; sportType: "Walk" | "Run" };
+  /** Trigger link without the action: append an action ID and "?key=" + triggerKey. */
+  triggerUrl: string;
+  triggerKey: string;
   closeToTray: boolean;
   /** Play the alert sound in the app when a viewer action lands. */
   appSound: boolean;
