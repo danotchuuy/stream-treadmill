@@ -114,6 +114,16 @@ button.link {
   text-decoration: underline;
 }
 
+a.ext {
+  color: var(--text);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+a.ext:hover {
+  color: var(--accent);
+}
+
 input[type="text"],
 input[type="password"],
 input[type="number"],

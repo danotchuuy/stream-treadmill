@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { ReactNode, useState } from "react";
 import { api, Config, openExternal, PlatformStatus } from "../api";
 import { Card, StatusDot, TabProps } from "./shared";
 
@@ -19,6 +19,22 @@ function StatusLine({ name, s }: { name: string; s: PlatformStatus }) {
       {s.error && <p className="bad-text">{s.error}</p>}
       {s.notice && <p className="warn-text">{s.notice}</p>}
     </>
+  );
+}
+
+/** A link that opens in the default browser rather than inside the app window. */
+function Ext({ href, children }: { href: string; children: ReactNode }) {
+  return (
+    <a
+      className="ext"
+      href={href}
+      onClick={(e) => {
+        e.preventDefault();
+        openExternal(href);
+      }}
+    >
+      {children}
+    </a>
   );
 }
 
@@ -89,7 +105,7 @@ export function PlatformsTab({ state, config, setConfig, run }: TabProps) {
               </button>
             </div>
             <p className="hint">
-              Register an application at dev.twitch.tv/console/apps with client type <strong>Public</strong> and
+              Register an application at <Ext href="https://dev.twitch.tv/console/apps">dev.twitch.tv/console/apps</Ext> with client type <strong>Public</strong> and
               redirect URL <code>https://localhost</code>, then paste its Client ID here. Twitch insists on a redirect
               URL, but this app signs in with a code instead and never uses it. Channel points need Affiliate or
               Partner status.
@@ -136,7 +152,8 @@ export function PlatformsTab({ state, config, setConfig, run }: TabProps) {
               </button>
             </div>
             <p className="hint">
-              Create an app in your Kick account settings (Developer tab) with this exact redirect URL:{" "}
+              Create an app at <Ext href="https://kick.com/settings/developer">kick.com/settings/developer</Ext> (your Kick
+              account settings, Developer tab) with this exact redirect URL:{" "}
               <code>{config.kick.redirectUri}</code>, and enable the “read user information” and channel rewards read and
               write scopes. Kick
               rewards must go to the request queue (not “skip queue”), because the app picks redemptions up from there.
@@ -221,7 +238,8 @@ export function PlatformsTab({ state, config, setConfig, run }: TabProps) {
               </button>
             </div>
             <p className="hint">
-              Strava gives every member one API application of their own. Create yours at strava.com/settings/api
+              Strava gives every member one API application of their own. Create yours at{" "}
+              <Ext href="https://www.strava.com/settings/api">strava.com/settings/api</Ext>{" "}
               (any name and website will do) with <strong>Authorization Callback Domain</strong> set to{" "}
               <code>localhost</code>, then paste its Client ID and Client Secret here. The app only asks for
               permission to upload activities; it cannot read anything from your Strava account.
