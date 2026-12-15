@@ -253,6 +253,26 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
         </div>
       </Card>
 
+      <Card title="Test mode">
+        <div className="row">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={state.testMode}
+              onChange={(e) => run(() => api("POST", "/api/test-mode", { enabled: e.target.checked }))}
+            />
+            Test mode: do not count what I walk
+          </label>
+        </div>
+        <p className="hint">
+          For trying actions, programs and the overlay on the real treadmill. While it is on, what you walk is not
+          added to the lifetime distance, sets no records, does not count for streaks or the History charts, and
+          is not uploaded to Strava by itself. Everything else works as usual, and the sessions still appear in
+          the History list, marked “test”. Turning it on or off ends the current session and starts a new one. It
+          stays on until you turn it off, also after a restart.
+        </p>
+      </Card>
+
       <Card title="Backup">
         <p className="hint">
           A backup is one file with your settings, actions, programs, overlay style, remembered devices, lifetime

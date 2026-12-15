@@ -380,6 +380,15 @@ code {
   resize: vertical;
 }
 
+.banner.test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: #3a3115;
+  border-bottom-color: #6b5a1f;
+}
+
 .banner.info {
   display: flex;
   flex-wrap: wrap;

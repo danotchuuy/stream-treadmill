@@ -201,7 +201,7 @@ export function PlatformsTab({ state, config, setConfig, run }: TabProps) {
             <p className="hint">
               A session is finished when you press “Reset session” on the Dashboard or close the app. Automatic
               uploads cover sessions from now on, not older ones; a session that ended by closing the app goes up
-              the next time the app starts. Simulated sessions are never uploaded by themselves.
+              the next time the app starts. Simulated and test mode sessions are never uploaded by themselves.
             </p>
           </>
         ) : (

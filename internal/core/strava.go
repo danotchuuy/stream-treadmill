@@ -66,7 +66,7 @@ func (a *App) autoUpload() {
 	list := a.History.List()
 	for i := len(list) - 1; i >= 0; i-- { // oldest first
 		x := list[i]
-		if x.Simulated || x.StravaID != 0 || x.ID == current || x.Start.Before(cfg.AutoSince) || time.Since(x.Start) > autoWindow {
+		if !x.Counts() || x.StravaID != 0 || x.ID == current || x.Start.Before(cfg.AutoSince) || time.Since(x.Start) > autoWindow {
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)

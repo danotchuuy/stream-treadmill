@@ -75,6 +75,12 @@ function App() {
         </label>
       </header>
       {!online && <div className="banner">Lost connection to the app. Reconnecting…</div>}
+      {state.testMode && (
+        <div className="banner test">
+          Test mode is on: what you walk is not added to your lifetime distance, records or streaks.
+          <button onClick={() => run(() => api("POST", "/api/test-mode", { enabled: false }))}>Turn off test mode</button>
+        </div>
+      )}
       {update?.available && (
         <div className="banner info">
           {update.state === "downloading" && `Downloading ${update.latest}… ${Math.round(update.progress * 100)}%`}

@@ -107,8 +107,8 @@ func (a *App) milestonesLocked(cfg config.Config) {
 		}
 	}
 
-	// Simulated walking sets no records.
-	if a.sess.simulated || a.sess.start.IsZero() || a.History == nil || a.sess.recordDone {
+	// Simulated and test walking set no records.
+	if a.sess.simulated || a.sess.test || a.sess.start.IsZero() || a.History == nil || a.sess.recordDone {
 		return
 	}
 	if !a.sess.bestKnown {

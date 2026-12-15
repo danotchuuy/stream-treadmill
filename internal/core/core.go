@@ -72,6 +72,8 @@ type State struct {
 	// MovingSec is time spent with the belt moving this session.
 	MovingSec     float64 `json:"movingSec"`
 	ViewerControl bool    `json:"viewerControl"`
+	// TestMode: what is walked does not count towards totals and records.
+	TestMode bool `json:"testMode"`
 	// Paused is true after the operator paused the belt from the app, until
 	// it is started or stopped again or the treadmill disconnects.
 	Paused bool          `json:"paused"`
@@ -266,7 +268,7 @@ func (a *App) Snapshot() State {
 	s.Alerts = append([]Alert{}, a.st.Alerts...)
 	s.HRZone = heartRateZone(s.HeartRate, cfg.Profile.MaxHeartRate)
 	s.Scan.Devices = append([]treadmill.Found{}, a.st.Scan.Devices...)
-	s.Units, s.Overlay = cfg.Units, cfg.Overlay
+	s.Units, s.Overlay, s.TestMode = cfg.Units, cfg.Overlay, cfg.TestMode
 	s.Treadmill.Remembered, s.HRM.Remembered = cfg.Devices.Treadmill.Name, cfg.Devices.HRM.Name
 	s.AutoReconnect, s.RetryOnDrop = cfg.Devices.AutoReconnect, !cfg.Devices.NoRetry
 	if !a.sess.start.IsZero() {
@@ -340,7 +342,7 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 	}
 	a.st.DistanceM += walked
 	a.st.ElevationM += walked * max(a.st.InclinePct, 0) / 100
-	if !a.st.Treadmill.Simulated { // simulated walking does not count
+	if !a.st.Treadmill.Simulated && !cfg.TestMode { // simulated and test walking do not count
 		a.st.TotalDistanceM += walked
 	}
 
@@ -365,7 +367,7 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 		a.setHeartRateLocked(*s.HeartRate, cfg.Limits.HeartRateLimit)
 	}
 	if moving && dt > 0 {
-		a.sess.addLocked(now, dt, a.st.HeartRate, a.st.Treadmill.Simulated)
+		a.sess.addLocked(now, dt, a.st.HeartRate, a.st.Treadmill.Simulated, cfg.TestMode)
 		a.sess.recordLocked(now, &a.st)
 		a.milestonesLocked(cfg)
 	}
@@ -683,6 +685,20 @@ func (a *App) ResetSession() {
 		clear(a.leaders)
 	})
 	go a.autoUpload()
+}
+
+// SetTestMode turns test mode on or off. The session in progress is filed
+// first and a new one started, so each session is wholly one or the other.
+func (a *App) SetTestMode(on bool) error {
+	if a.Store.Get().TestMode == on {
+		return nil
+	}
+	a.ResetSession()
+	if err := a.Store.Update(func(c *config.Config) { c.TestMode = on }); err != nil {
+		return err
+	}
+	a.update(func(*State) {})
+	return nil
 }
 
 // ResetTotal zeroes the lifetime distance.

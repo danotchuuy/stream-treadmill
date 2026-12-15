@@ -151,7 +151,7 @@ function RecordsCard({ r, u }: { r: Records; u: Units }) {
         )}
       </div>
       <p className="hint">
-        Simulated sessions do not count. A streak is days in a row with at least one session; it is still alive
+        Simulated and test mode sessions do not count. A streak is days in a row with at least one session; it is still alive
         today if you walked yesterday. Passing your longest session shows a “New record” alert on the overlay.
       </p>
     </Card>
@@ -193,7 +193,7 @@ export function HistoryTab({ state, config, run }: TabProps) {
     return () => clearInterval(id);
   }, [load]);
 
-  const real = useMemo(() => (sessions ?? []).filter((s) => !s.simulated), [sessions]);
+  const real = useMemo(() => (sessions ?? []).filter((s) => !s.simulated && !s.test), [sessions]);
   const bars = useMemo(() => totals(real, period, u), [real, period, u]);
   const sum = (f: (s: Session) => number) => real.reduce((n, s) => n + f(s), 0);
   const avgSpeed = (s: Session) => (s.movingSec > 0 ? toUserSpeed(s.distanceM / 1000 / (s.movingSec / 3600), u) : 0);
@@ -281,6 +281,7 @@ export function HistoryTab({ state, config, run }: TabProps) {
                     <td>
                       {new Date(s.start).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}
                       {s.simulated && <span className="tag">simulated</span>}
+                      {s.test && <span className="tag">test</span>}
                     </td>
                     <td>{formatDuration(s.movingSec)}</td>
                     <td>{toUserDistance(s.distanceM, u).toFixed(2)}</td>

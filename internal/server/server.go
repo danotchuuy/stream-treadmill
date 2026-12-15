@@ -429,6 +429,18 @@ func (s *Server) Handler() http.Handler {
 		app.SetViewerControl(in.Enabled)
 		return ok(w)
 	})
+	handle("POST /api/test-mode", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.SetTestMode(in.Enabled); err != nil {
+			return err
+		}
+		return ok(w)
+	})
 	handle("POST /api/session/reset", func(w http.ResponseWriter, r *http.Request) error {
 		app.ResetSession()
 		return ok(w)
@@ -1002,7 +1014,7 @@ func (s *Server) backup() backupFile {
 	c.Twitch = config.Twitch{ClientID: c.Twitch.ClientID}
 	c.Kick = config.Kick{ClientID: c.Kick.ClientID}
 	c.Strava = config.Strava{ClientID: c.Strava.ClientID, AutoUpload: c.Strava.AutoUpload, SportType: c.Strava.SportType}
-	c.TriggerKey = ""
+	c.TriggerKey, c.TestMode = "", false
 	b := backupFile{App: backupApp, Version: 1, Created: time.Now(), Config: c, History: s.App.History.List(), Series: map[string][]history.Point{}}
 	for _, x := range b.History {
 		if pts := s.App.History.Series(x.ID); len(pts) > 0 {

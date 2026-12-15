@@ -34,6 +34,8 @@ type Session struct {
 	MaxHeartRate int       `json:"maxHeartRate"`
 	// Simulated sessions used the built-in simulator for some or all of it.
 	Simulated bool `json:"simulated"`
+	// Test sessions were walked with test mode on.
+	Test bool `json:"test,omitempty"`
 	// StravaID is the Strava activity this session was uploaded as; 0: none.
 	StravaID int64 `json:"stravaId,omitempty"`
 }
@@ -132,7 +134,7 @@ func (s *Store) WriteCSV(w io.Writer) error {
 	cw := csv.NewWriter(w)
 	_ = cw.Write([]string{
 		"start", "end", "moving_minutes", "distance_km", "distance_mi", "avg_speed_kmh", "avg_speed_mph",
-		"calories_kcal", "climb_m", "climb_ft", "avg_heart_rate", "max_heart_rate", "simulated",
+		"calories_kcal", "climb_m", "climb_ft", "avg_heart_rate", "max_heart_rate", "simulated", "test",
 	})
 	f := func(v float64, prec int) string { return fmt.Sprintf("%.*f", prec, v) }
 	hr := func(v int) string {
@@ -151,7 +153,7 @@ func (s *Store) WriteCSV(w io.Writer) error {
 			x.Start.Local().Format("2006-01-02 15:04"), x.End.Local().Format("2006-01-02 15:04"),
 			f(x.MovingSec/60, 1), f(km, 3), f(km/1.609344, 3), f(kmh, 2), f(kmh/1.609344, 2),
 			f(x.CaloriesKcal, 0), f(x.ElevationM, 1), f(x.ElevationM/0.3048, 0),
-			hr(x.AvgHeartRate), hr(x.MaxHeartRate), fmt.Sprint(x.Simulated),
+			hr(x.AvgHeartRate), hr(x.MaxHeartRate), fmt.Sprint(x.Simulated), fmt.Sprint(x.Test),
 		})
 	}
 	cw.Flush()
@@ -264,6 +266,10 @@ func (s *Store) SetStrava(id, activityID int64) error {
 	return s.saveLocked()
 }
 
+// Counts reports whether the session belongs in records, streaks and totals:
+// simulated and test sessions do not.
+func (x Session) Counts() bool { return !x.Simulated && !x.Test }
+
 // Longest is the greatest distance of any real (not simulated) session
 // other than the one with the given ID.
 func (s *Store) Longest(exceptID int64) float64 {
@@ -271,7 +277,7 @@ func (s *Store) Longest(exceptID int64) float64 {
 	defer s.mu.Unlock()
 	var best float64
 	for _, x := range s.sessions {
-		if x.ID != exceptID && !x.Simulated {
+		if x.ID != exceptID && x.Counts() {
 			best = max(best, x.DistanceM)
 		}
 	}
@@ -325,7 +331,7 @@ func (s *Store) Records(now time.Time) Records {
 		}
 	}
 	for _, x := range s.List() {
-		if x.Simulated {
+		if !x.Counts() {
 			continue
 		}
 		r.Sessions++

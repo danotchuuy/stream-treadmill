@@ -174,6 +174,9 @@ Notes:
 - Distance is tracked two ways: the session distance, cleared by "Reset session" on the Dashboard, and a lifetime
   total that is saved every 30 seconds and survives restarts (reset under Settings). Walking on the simulated
   treadmill does not count towards the total.
+- **Test mode** (Settings) is for trying things on the real treadmill: while it is on, what you walk is not added
+  to the lifetime distance, records, streaks or History charts and is not uploaded to Strava by itself. The
+  sessions still appear in the History list, marked "test".
 - A session runs from the first step to "Reset session" or to the app closing. Sessions of 50 m or more are kept in
   `history.json` beside the config (saved every 30 seconds while walking) and listed on the History tab, which can
   export them as CSV. A reading every 15 seconds of walking is kept per session in `sessions/<id>.json` for the

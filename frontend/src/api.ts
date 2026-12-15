@@ -112,6 +112,8 @@ export interface Session {
   avgHeartRate: number;
   maxHeartRate: number;
   simulated: boolean;
+  /** Walked with test mode on; does not count towards totals and records. */
+  test?: boolean;
   /** The Strava activity this session was uploaded as, if it was. */
   stravaId?: number;
 }
@@ -201,6 +203,8 @@ export interface LiveState {
   alerts: Alert[];
   movingSec: number;
   viewerControl: boolean;
+  /** What is walked does not count towards totals and records. */
+  testMode: boolean;
   /** Connect to the remembered devices when the app starts. */
   autoReconnect: boolean;
   /** Reconnect by itself after a dropped connection. */

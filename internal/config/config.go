@@ -241,6 +241,9 @@ type Config struct {
 	TotalDistanceM float64 `json:"totalDistanceM"`
 	Profile        Profile `json:"profile"`
 	Chat           Chat    `json:"chat"`
+	// TestMode keeps what is walked out of the lifetime distance, records,
+	// streaks and automatic uploads, for trying things on the real treadmill.
+	TestMode bool `json:"testMode"`
 	// CloseToTray keeps the app running in the notification area when its
 	// window is closed.
 	CloseToTray bool `json:"closeToTray"`

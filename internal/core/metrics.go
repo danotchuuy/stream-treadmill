@@ -149,6 +149,7 @@ type sessionStats struct {
 	hrSum, hrSec  float64 // heart rate integrated over moving time
 	maxHR         int
 	simulated     bool
+	test          bool // walked with test mode on
 	savedDistance float64
 	// series is a reading every seriesGap of moving time, for the charts
 	// and the activity file export.
@@ -179,12 +180,13 @@ func (s *sessionStats) recordLocked(now time.Time, st *State) {
 	})
 }
 
-func (s *sessionStats) addLocked(now time.Time, dt float64, bpm int, simulated bool) {
+func (s *sessionStats) addLocked(now time.Time, dt float64, bpm int, simulated, test bool) {
 	if s.start.IsZero() {
 		s.start = now.Add(-time.Duration(dt * float64(time.Second)))
 	}
 	s.end = now
 	s.simulated = s.simulated || simulated
+	s.test = s.test || test
 	if bpm > 0 {
 		s.hrSum += float64(bpm) * dt
 		s.hrSec += dt
@@ -204,7 +206,7 @@ func (a *App) saveSession() {
 		ID: s.start.UnixMilli(), Start: s.start, End: s.end,
 		DistanceM: a.st.DistanceM, MovingSec: a.st.MovingSec,
 		CaloriesKcal: a.st.CaloriesKcal, ElevationM: a.st.ElevationM,
-		MaxHeartRate: s.maxHR, Simulated: s.simulated,
+		MaxHeartRate: s.maxHR, Simulated: s.simulated, Test: s.test,
 	}
 	if s.hrSec > 0 {
 		rec.AvgHeartRate = int(math.Round(s.hrSum / s.hrSec))
