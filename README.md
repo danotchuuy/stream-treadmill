@@ -62,8 +62,9 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
    looks (layout, font, size, colours, opacity, corners, spacing, plus optional custom CSS), with a live preview. It
    can also announce each viewer action with a countdown until a timed one is undone, show a progress bar towards a
    distance goal, colour the heart rate by zone, show the running program and a leaderboard of the viewers with the
-   most actions, and play a sound with each alert (rising when it gets harder, falling when easier). OBS updates
-   when you save.
+   most actions, and play a sound with each alert (rising when it gets harder, falling when easier). Each action
+   can have its own sound instead, chosen on the Actions tab: a built-in one, or an .mp3, .wav or .ogg file you
+   add. OBS updates when you save.
 6. **Settings:** enter your weight (for the calorie estimate) and maximum heart rate (for the zones), and
    optionally a heart rate limit, start with Windows, keep running in the notification area, system-wide keyboard
    shortcuts, and a sound in the app itself when a viewer action lands. "Backup" saves or restores everything except

@@ -182,7 +182,9 @@ type publicConfig struct {
 	// ID and "?key=" + TriggerKey. Read-only.
 	TriggerURL string `json:"triggerUrl"`
 	TriggerKey string `json:"triggerKey"`
-	OverlayURL string `json:"overlayUrl"`
+	// Sounds lists the sound files the user added; read-only.
+	Sounds     []string `json:"sounds"`
+	OverlayURL string   `json:"overlayUrl"`
 }
 
 func (s *Server) publicConfig() publicConfig {
@@ -210,6 +212,7 @@ func (s *Server) publicConfig() publicConfig {
 	p.Kick.HasSecret = c.Kick.ClientSecret != ""
 	p.Kick.RedirectURI = s.KickRedirectURI()
 	p.OverlayURL = s.BaseURL() + "/overlay"
+	p.Sounds = s.sounds()
 	return p
 }
 
@@ -272,6 +275,9 @@ func validate(c *config.Config) error {
 		}
 		if a.DurationSec < 0 || a.CooldownSec < 0 || a.Cost < 0 || a.BitsMin < 0 || a.GiftMin < 0 || a.RaidMin < 0 || a.HypeLevel < 0 {
 			return fmt.Errorf("action %q has a negative duration, cooldown, cost or trigger amount", a.Name)
+		}
+		if !validSound(a.Sound) {
+			return fmt.Errorf("action %q has an unknown sound", a.Name)
 		}
 	}
 	ids = map[string]bool{}
@@ -370,6 +376,7 @@ func (s *Server) Handler() http.Handler {
 		return nil
 	})
 	api.HandleFunc("GET /api/events", s.events)
+	s.soundRoutes(handle)
 	// Plain-text diagnostic log for troubleshooting. Read-only.
 	api.HandleFunc("GET /api/diagnostics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")

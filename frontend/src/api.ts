@@ -39,6 +39,8 @@ export interface Alert {
   /** "" for a viewer action; "goal" or "record" alerts carry only `text`. */
   kind: "" | "goal" | "record";
   text: string;
+  /** The action's own sound; see `Action.sound`. */
+  sound: string;
   platform: string;
   user: string;
   action: string;
@@ -97,7 +99,7 @@ export interface SeriesPoint {
   h: number; // bpm, 0 = none
 }
 
-export type AlertSound = "off" | "chime" | "blip" | "bell" | "arcade";
+export type AlertSound = "off" | "chime" | "blip" | "bell" | "arcade" | "powerup";
 
 export interface Session {
   id: number;
@@ -239,6 +241,8 @@ export interface Action {
   onSub: boolean;
   raidMin: number;
   hypeLevel: number;
+  /** "" for the overlay's alert sound, an `AlertSound`, or "file:" + a sound file's name. */
+  sound: string;
 }
 
 export interface Limits {
@@ -270,6 +274,8 @@ export interface Config {
   /** Trigger link without the action: append an action ID and "?key=" + triggerKey. */
   triggerUrl: string;
   triggerKey: string;
+  /** Names of the sound files the user added; read-only. */
+  sounds: string[];
   closeToTray: boolean;
   /** Play the alert sound in the app when a viewer action lands. */
   appSound: boolean;

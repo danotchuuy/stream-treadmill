@@ -1,6 +1,17 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Action, ActionType, api, Config, fromUserSpeed, speedUnit, toUserSpeed } from "../api";
+import { alertSounds, playSound, soundFile } from "../sound";
 import { Card, Num, StatusDot, TabProps } from "./shared";
+
+/** A file's contents as base64, for sending in a JSON request. */
+function readBase64(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).replace(/^[^,]*,/, ""));
+    reader.onerror = () => reject(new Error("That file could not be read."));
+    reader.readAsDataURL(file);
+  });
+}
 
 const typeLabels: Record<ActionType, string> = {
   speed_delta: "Change speed by",
@@ -37,8 +48,30 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         onSub: false,
         raidMin: 0,
         hypeLevel: 0,
+        sound: "",
       },
     ]);
+  // Sound files are kept apart from the config so that adding one does not
+  // throw away unsaved edits to the actions.
+  const [sounds, setSounds] = useState<string[]>(config.sounds);
+  useEffect(() => setSounds(config.sounds), [config.sounds]);
+  const picker = useRef<HTMLInputElement>(null);
+  const uploadFor = useRef("");
+  const upload = (file: File) =>
+    run(async () => {
+      if (file.size > 5 * 1024 * 1024) throw new Error("That file is too large; sound files can be up to 5 MB.");
+      const res = await api<{ name: string; config: Config }>("POST", "/api/sounds", {
+        name: file.name,
+        data: await readBase64(file),
+      });
+      setSounds(res.config.sounds);
+      const id = uploadFor.current;
+      if (id) setDraft((d) => d.map((x) => (x.id === id ? { ...x, sound: soundFile + res.name } : x)));
+    });
+  const removeSound = (name: string) =>
+    run(async () => setSounds((await api<Config>("POST", "/api/sounds/remove", { name })).sounds));
+  const preview = (a: Action) =>
+    playSound(a.sound, config.overlay.alertSound, config.overlay.alertVolume, a.type.endsWith("_set") || a.value >= 0);
   const [copied, setCopied] = useState("");
   const link = (a: Action) => `${config.triggerUrl}${encodeURIComponent(a.id)}?key=${config.triggerKey}`;
   const copyLink = (a: Action) =>
@@ -142,6 +175,41 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
               </label>
             </div>
             <div className="row">
+              <label className="field">
+                Sound
+                <select value={a.sound} onChange={(e) => patch(a.id, { sound: e.target.value })}>
+                  <option value="">The overlay’s alert sound</option>
+                  {alertSounds.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.label}
+                    </option>
+                  ))}
+                  {sounds.map((name) => (
+                    <option key={name} value={soundFile + name}>
+                      File: {name}
+                    </option>
+                  ))}
+                  {a.sound.startsWith(soundFile) && !sounds.includes(a.sound.slice(soundFile.length)) && (
+                    <option value={a.sound}>Missing file: {a.sound.slice(soundFile.length)}</option>
+                  )}
+                </select>
+              </label>
+              <button
+                disabled={a.sound === "off" || (a.sound === "" && config.overlay.alertSound === "off")}
+                onClick={() => preview(a)}
+              >
+                Play sound
+              </button>
+              <button
+                onClick={() => {
+                  uploadFor.current = a.id;
+                  picker.current?.click();
+                }}
+              >
+                Add a sound file…
+              </button>
+            </div>
+            <div className="row">
               <button disabled={dirty} onClick={() => run(() => api("POST", `/api/actions/${a.id}/test`))}>
                 Test now
               </button>
@@ -168,6 +236,55 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
           </Card>
         );
       })}
+      <input
+        ref={picker}
+        type="file"
+        accept=".mp3,.wav,.ogg,audio/mpeg,audio/wav,audio/ogg"
+        hidden
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = "";
+          if (file) void upload(file);
+        }}
+      />
+      <Card title="Sound files">
+        <p className="hint">
+          Each action can play its own sound when it runs: one of the built-in sounds, or an .mp3, .wav or .ogg file
+          of your own (up to 5 MB). The sound plays in OBS through the overlay’s browser source, at the volume set
+          on the Overlay tab, and in this app too when “Play a sound in this app” is ticked in Settings. Only use
+          audio you have the right to play on stream.
+        </p>
+        {sounds.length === 0 ? (
+          <p className="muted">No sound files yet.</p>
+        ) : (
+          sounds.map((name) => (
+            <div className="row" key={name}>
+              <span className="grow">{name}</span>
+              <button onClick={() => playSound(soundFile + name, "off", config.overlay.alertVolume, true)}>Play</button>
+              <button
+                className="danger"
+                onClick={() => {
+                  if (window.confirm(`Remove ${name}? Actions that use it go back to the overlay’s alert sound.`)) {
+                    void removeSound(name);
+                  }
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          ))
+        )}
+        <div className="row">
+          <button
+            onClick={() => {
+              uploadFor.current = "";
+              picker.current?.click();
+            }}
+          >
+            Add a sound file…
+          </button>
+        </div>
+      </Card>
       <Card title="Trigger links for other tools">
         <p className="hint">
           Every action has a link that runs it when another program on this PC fetches it: Streamer.bot (“Fetch

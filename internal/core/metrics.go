@@ -116,6 +116,8 @@ type Alert struct {
 	// is the whole announcement and the fields below are unused.
 	Kind string `json:"kind"`
 	Text string `json:"text"`
+	// Sound is the action's own sound setting; see config.Action.Sound.
+	Sound string `json:"sound"`
 	// EndsMs is when a timed effect is undone; 0 for a lasting change. It
 	// moves up to "now" when the effect is cancelled or ended early.
 	EndsMs   int64  `json:"endsMs"`

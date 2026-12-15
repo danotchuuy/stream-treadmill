@@ -98,7 +98,7 @@ function ProgramBox({ state }: { state: LiveState }) {
  */
 export function OverlayView(props: { state: LiveState; options: OverlayOptions; sound?: boolean }) {
   const { state, options: o } = props;
-  useAlertSound(state.alerts, props.sound && o.showAlerts ? o.alertSound : "off", o.alertVolume);
+  useAlertSound(state.alerts, !!props.sound, o.showAlerts ? o.alertSound : "off", o.alertVolume);
   const u = state.units;
   const shown = o.showAlerts ? state.alerts : [];
   const now = useNow(shown.some((a) => Date.now() < alertEnd(a)));

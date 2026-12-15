@@ -44,7 +44,8 @@ function App() {
   const chosen = config?.overlay.alertSound ?? "off";
   useAlertSound(
     state?.alerts ?? [],
-    config?.appSound ? (chosen === "off" ? "chime" : chosen) : "off",
+    !!config?.appSound,
+    chosen === "off" ? "chime" : chosen,
     config?.overlay.alertVolume ?? 0.6,
   );
 

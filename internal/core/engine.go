@@ -374,7 +374,7 @@ func (a *App) run(act config.Action, viewer bool, platform, user string) (Alert,
 	now := time.Now()
 	alert := Alert{
 		AtMs: now.UnixMilli(), Platform: platform, User: user, Action: act.Name,
-		Incline: c.incline, Applied: applied, DurationSec: act.DurationSec,
+		Incline: c.incline, Applied: applied, DurationSec: act.DurationSec, Sound: act.Sound,
 	}
 	if act.DurationSec > 0 {
 		d := time.Duration(act.DurationSec) * time.Second

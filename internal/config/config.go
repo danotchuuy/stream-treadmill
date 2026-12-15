@@ -45,6 +45,10 @@ type Action struct {
 	// HypeLevel: a hype train reaching exactly this level.
 	RaidMin   int `json:"raidMin"`
 	HypeLevel int `json:"hypeLevel"`
+	// Sound is what the overlay plays when the action runs: "" for the
+	// overlay's own alert sound, one of AlertSounds, or "file:" and the
+	// name of a sound file the user added.
+	Sound string `json:"sound"`
 }
 
 // ProgramStep is one stretch of an interval program.
@@ -175,7 +179,7 @@ type Overlay struct {
 }
 
 // AlertSounds are the values Overlay.AlertSound may take.
-var AlertSounds = []string{"off", "chime", "blip", "bell", "arcade"}
+var AlertSounds = []string{"off", "chime", "blip", "bell", "arcade", "powerup"}
 
 // DefaultOverlay is the look the overlay ships with.
 func DefaultOverlay() Overlay {

@@ -218,8 +218,8 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
         </div>
         <p className="hint">
           The sound is for you on the treadmill: it rises when things get harder and falls when they get easier. It
-          uses the sound and volume chosen on the Overlay tab (the chime if that is set to none), and plays even
-          while the window is hidden.
+          uses the sound and volume chosen on the Overlay tab (the chime if that is set to none), or the action’s own
+          sound if it has one, and plays even while the window is hidden.
         </p>
         <p className="hint">
           With the second option on, closing the window hides it; the overlay and viewer rewards keep working. Click

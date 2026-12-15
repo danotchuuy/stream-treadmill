@@ -1,6 +1,7 @@
-// Alert sounds, synthesised with Web Audio so the app ships no audio files.
+// Alert sounds. The built-in ones are synthesised with Web Audio so the app
+// ships no audio files; an action can also play a file the user added.
 import { useEffect, useRef } from "react";
-import { Alert, AlertSound } from "./api";
+import { Alert, AlertSound, apiUrl } from "./api";
 
 export const alertSounds: { id: AlertSound; label: string }[] = [
   { id: "off", label: "No sound" },
@@ -8,7 +9,11 @@ export const alertSounds: { id: AlertSound; label: string }[] = [
   { id: "blip", label: "Blip" },
   { id: "bell", label: "Bell" },
   { id: "arcade", label: "Arcade" },
+  { id: "powerup", label: "Power-up" },
 ];
+
+/** An action's sound setting that names a sound file starts with this. */
+export const soundFile = "file:";
 
 let ctx: AudioContext | undefined;
 
@@ -35,6 +40,22 @@ function tone(ac: AudioContext, type: OscillatorType, freq: number, at: number, 
   osc.frequency.value = freq;
   env.gain.setValueAtTime(0, at);
   env.gain.linearRampToValueAtTime(gain, at + 0.01);
+  env.gain.exponentialRampToValueAtTime(0.0001, at + length);
+  osc.connect(env).connect(ac.destination);
+  osc.start(at);
+  osc.stop(at + length + 0.05);
+}
+
+/** A note that slides from one pitch to another. */
+function sweep(ac: AudioContext, type: OscillatorType, from: number, to: number, at: number, length: number, gain: number) {
+  const osc = ac.createOscillator();
+  const env = ac.createGain();
+  osc.type = type;
+  osc.frequency.setValueAtTime(from, at);
+  osc.frequency.exponentialRampToValueAtTime(to, at + length);
+  env.gain.setValueAtTime(0, at);
+  env.gain.linearRampToValueAtTime(gain, at + 0.01);
+  env.gain.setValueAtTime(gain, at + length * 0.8);
   env.gain.exponentialRampToValueAtTime(0.0001, at + length);
   osc.connect(env).connect(ac.destination);
   osc.start(at);
@@ -68,11 +89,38 @@ export function playAlert(sound: AlertSound, volume: number, harder: boolean) {
     case "arcade":
       order([523, 659, 784, 1047]).forEach((f, i) => tone(ac, "square", f, t + i * 0.07, 0.1, v * 0.35));
       break;
+    case "powerup": {
+      // Three overlapping slides, each starting higher than the last.
+      const starts = order([220, 330, 495]);
+      starts.forEach((f, i) => sweep(ac, "square", f, harder ? f * 3 : f / 3, t + i * 0.13, 0.22, v * 0.3));
+      break;
+    }
   }
 }
 
-/** Plays the sound once for each alert that arrives after the page loaded. */
-export function useAlertSound(alerts: Alert[], sound: AlertSound, volume: number) {
+/**
+ * Plays an action's sound: a sound file, a built-in sound, or `fallback` when
+ * the action has none of its own or its file is gone.
+ */
+export function playSound(sound: string, fallback: AlertSound, volume: number, harder: boolean) {
+  if (volume <= 0) return;
+  if (!sound) return playAlert(fallback, volume, harder);
+  if (!sound.startsWith(soundFile)) return playAlert(sound as AlertSound, volume, harder);
+  const missing = () => playAlert(fallback, volume, harder);
+  apiUrl("/api/sounds/" + encodeURIComponent(sound.slice(soundFile.length)))
+    .then((url) => {
+      const audio = new Audio(url);
+      audio.volume = Math.min(1, volume);
+      return audio.play();
+    })
+    .catch(missing);
+}
+
+/**
+ * Plays a sound for an alert that arrives after the page loaded: the action's
+ * own, or `fallback` when it has none.
+ */
+export function useAlertSound(alerts: Alert[], enabled: boolean, fallback: AlertSound, volume: number) {
   const seen = useRef<number | null>(null);
   useEffect(() => {
     const newest = alerts.reduce((m, a) => Math.max(m, a.id), 0);
@@ -84,6 +132,7 @@ export function useAlertSound(alerts: Alert[], sound: AlertSound, volume: number
     }
     const fresh = alerts.filter((a) => a.id > seen.current!);
     seen.current = newest;
-    if (fresh.length > 0) playAlert(sound, volume, fresh[fresh.length - 1].kind !== "" || fresh[fresh.length - 1].applied > 0);
-  }, [alerts, sound, volume]);
+    const last = fresh[fresh.length - 1];
+    if (last && enabled) playSound(last.sound ?? "", fallback, volume, last.kind !== "" || last.applied > 0);
+  }, [alerts, enabled, fallback, volume]);
 }

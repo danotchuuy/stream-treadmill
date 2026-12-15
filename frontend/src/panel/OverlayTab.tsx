@@ -146,7 +146,8 @@ export function OverlayTab({ state, config, setConfig, run }: TabProps) {
           Heart rate zones come from your maximum heart rate in Settings. To see an alert here, press “Test now” on
           an action with the simulator connected. The alert sound plays in OBS through the browser source (tick
           “Control audio via OBS” on the source to mix or monitor it); the preview here stays silent. Settings has
-          a separate option to play it in this app for you.
+          a separate option to play it in this app for you. An action can have its own sound instead, including a
+          sound file of yours; choose it on the Actions tab.
         </p>
       </Card>
 
