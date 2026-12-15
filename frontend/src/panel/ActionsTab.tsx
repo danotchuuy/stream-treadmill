@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Action, ActionType, api, Config, fromUserSpeed, speedUnit, toUserSpeed } from "../api";
-import { alertSounds, playSound, soundFile } from "../sound";
+import { alertSounds, checkSound, playSound, soundFile } from "../sound";
 import { Card, LightPicker, Num, StatusDot, TabProps } from "./shared";
 
 /** A file's contents as base64, for sending in a JSON request. */
@@ -86,7 +86,27 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         );
       }
       await playSound(a.sound, config.overlay.alertSound, volume, !a.type.endsWith("_delta") || a.value >= 0);
+      await verify(a.sound || config.overlay.alertSound, a.id);
     });
+  // After a preview: measure what the page really produced, note it in the
+  // diagnostics log, and say where to look if it was not heard.
+  const [heard, setHeard] = useState({ at: "", text: "" });
+  const verify = async (what: string, at: string) => {
+    const check = await checkSound();
+    void api("POST", "/api/diagnostics/note", { text: `sound preview ${what}: ${check.details}` }).catch(() => {});
+    if (check.peak < 0.001) {
+      throw new Error(
+        "The sound was started but this window produced only silence. Please send the Diagnostics log from Settings.",
+      );
+    }
+    setHeard({
+      at,
+      text:
+        `The sound was played at ${Math.round(check.peak * 100)}% level. If you heard nothing, Windows is muting it or ` +
+        "sending it to another device: open Windows Settings → System → Sound → Volume mixer and check the entry " +
+        "for Stream Treadmill (it can also appear as “Microsoft Edge WebView2”).",
+    });
+  };
   const [copied, setCopied] = useState("");
   const link = (a: Action) => `${config.triggerUrl}${encodeURIComponent(a.id)}?key=${config.triggerKey}`;
   const copyLink = (a: Action) =>
@@ -236,6 +256,7 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
                 Add a sound file…
               </button>
             </div>
+            {heard.at === a.id && <p className="hint">{heard.text}</p>}
             <div className="row">
               <button disabled={dirty} onClick={() => run(() => api("POST", `/api/actions/${a.id}/test`))}>
                 Test now
@@ -281,13 +302,14 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
           on the Overlay tab, and in this app too when “Play a sound in this app” is ticked in Settings. Only use
           audio you have the right to play on stream.
         </p>
+        {heard.at === "files" && <p className="hint">{heard.text}</p>}
         {sounds.length === 0 ? (
           <p className="muted">No sound files yet.</p>
         ) : (
           sounds.map((name) => (
             <div className="row" key={name}>
               <span className="grow">{name}</span>
-              <button onClick={() => run(() => playSound(soundFile + name, "off", config.overlay.alertVolume || 0.6, true))}>
+              <button onClick={() => run(() => playSound(soundFile + name, "off", config.overlay.alertVolume || 0.6, true).then(() => verify(soundFile + name, "files")))}>
                 Play
               </button>
               <button

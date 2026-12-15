@@ -382,6 +382,22 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/events", s.events)
 	s.soundRoutes(handle)
 	// Plain-text diagnostic log for troubleshooting. Read-only.
+	// The pages cannot write to the log themselves; this lets them record
+	// what the browser reports, such as the state of its audio output.
+	handle("POST /api/diagnostics/note", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Text string `json:"text"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		text := strings.Join(strings.Fields(in.Text), " ")
+		if len(text) > 600 {
+			text = text[:600]
+		}
+		diag.Printf("page: %s", text)
+		return ok(w)
+	})
 	api.HandleFunc("GET /api/diagnostics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")

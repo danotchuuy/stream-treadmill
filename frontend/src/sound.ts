@@ -28,6 +28,52 @@ function context(): AudioContext | undefined {
   }
 }
 
+// Everything plays through one node, so the level actually produced can be
+// measured: that tells a sound the page never made apart from one that
+// Windows muted or sent to another device.
+let master: GainNode | undefined;
+let meter: AnalyserNode | undefined;
+
+function output(ac: AudioContext): AudioNode {
+  if (!master || master.context !== ac) {
+    master = ac.createGain();
+    meter = ac.createAnalyser();
+    meter.fftSize = 2048;
+    master.connect(meter);
+    master.connect(ac.destination);
+  }
+  return master;
+}
+
+export interface SoundCheck {
+  /** The loudest sample seen, 0 to 1; 0 means the page produced silence. */
+  peak: number;
+  /** What the browser says about its audio output, for the diagnostics log. */
+  details: string;
+}
+
+/** Listens to the output for a moment and reports what was produced. */
+export async function checkSound(ms = 900): Promise<SoundCheck> {
+  const ac = ctx;
+  if (!ac || !meter) return { peak: 0, details: "no audio context" };
+  const buf = new Float32Array(meter.fftSize);
+  const started = ac.currentTime;
+  let peak = 0;
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    meter.getFloatTimeDomainData(buf);
+    for (const v of buf) peak = Math.max(peak, Math.abs(v));
+    await new Promise((r) => setTimeout(r, 40));
+  }
+  const sink = (ac as unknown as { sinkId?: unknown }).sinkId;
+  const details =
+    `state=${ac.state} rate=${ac.sampleRate} clock+${(ac.currentTime - started).toFixed(2)}s ` +
+    `channels=${ac.destination.channelCount}/${ac.destination.maxChannelCount} ` +
+    `latency=${ac.baseLatency ?? "?"}/${(ac as unknown as { outputLatency?: number }).outputLatency ?? "?"} ` +
+    `sink=${typeof sink === "string" ? sink || "default" : JSON.stringify(sink ?? "default")} peak=${peak.toFixed(3)}`;
+  return { peak, details };
+}
+
 // A click anywhere unlocks audio for the rest of the page's life.
 if (typeof window !== "undefined") {
   window.addEventListener("pointerdown", () => void context(), { once: true });
@@ -41,7 +87,7 @@ function tone(ac: AudioContext, type: OscillatorType, freq: number, at: number, 
   env.gain.setValueAtTime(0, at);
   env.gain.linearRampToValueAtTime(gain, at + 0.01);
   env.gain.exponentialRampToValueAtTime(0.0001, at + length);
-  osc.connect(env).connect(ac.destination);
+  osc.connect(env).connect(output(ac));
   osc.start(at);
   osc.stop(at + length + 0.05);
 }
@@ -57,7 +103,7 @@ function sweep(ac: AudioContext, type: OscillatorType, from: number, to: number,
   env.gain.linearRampToValueAtTime(gain, at + 0.01);
   env.gain.setValueAtTime(gain, at + length * 0.8);
   env.gain.exponentialRampToValueAtTime(0.0001, at + length);
-  osc.connect(env).connect(ac.destination);
+  osc.connect(env).connect(output(ac));
   osc.start(at);
   osc.stop(at + length + 0.05);
 }
@@ -131,7 +177,7 @@ async function playFile(name: string, volume: number): Promise<void> {
     const level = ac.createGain();
     source.buffer = buffer;
     level.gain.value = gain;
-    source.connect(level).connect(ac.destination);
+    source.connect(level).connect(output(ac));
     source.start();
   } catch (first) {
     // An audio element can still play some files Web Audio cannot decode.
