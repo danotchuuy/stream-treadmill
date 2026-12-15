@@ -72,8 +72,21 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
     });
   const removeSound = (name: string) =>
     run(async () => setSounds((await api<Config>("POST", "/api/sounds/remove", { name })).sounds));
+  // Says why when there is nothing to hear, instead of a button that does nothing.
   const preview = (a: Action) =>
-    playSound(a.sound, config.overlay.alertSound, config.overlay.alertVolume, a.type.endsWith("_set") || a.value >= 0);
+    run(async () => {
+      const volume = config.overlay.alertVolume;
+      if (volume <= 0) {
+        throw new Error("The alert volume on the Overlay tab is at 0%, so nothing can be heard. Turn it up there.");
+      }
+      if (a.sound === "" && config.overlay.alertSound === "off") {
+        throw new Error(
+          "This action uses the overlay’s alert sound, and that is set to “No sound” on the Overlay tab. " +
+            "Choose a sound for this action here, or an alert sound there.",
+        );
+      }
+      await playSound(a.sound, config.overlay.alertSound, volume, !a.type.endsWith("_delta") || a.value >= 0);
+    });
   const [copied, setCopied] = useState("");
   const link = (a: Action) => `${config.triggerUrl}${encodeURIComponent(a.id)}?key=${config.triggerKey}`;
   const copyLink = (a: Action) =>
@@ -211,10 +224,7 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
                   )}
                 </select>
               </label>
-              <button
-                disabled={a.sound === "off" || (a.sound === "" && config.overlay.alertSound === "off")}
-                onClick={() => preview(a)}
-              >
+              <button disabled={a.sound === "off"} onClick={() => preview(a)}>
                 Play sound
               </button>
               <button
@@ -277,7 +287,9 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
           sounds.map((name) => (
             <div className="row" key={name}>
               <span className="grow">{name}</span>
-              <button onClick={() => playSound(soundFile + name, "off", config.overlay.alertVolume, true)}>Play</button>
+              <button onClick={() => run(() => playSound(soundFile + name, "off", config.overlay.alertVolume || 0.6, true))}>
+                Play
+              </button>
               <button
                 className="danger"
                 onClick={() => {

@@ -221,3 +221,37 @@
 .overlay-root .leader-count {
   font-variant-numeric: tabular-nums;
 }
+
+/* The seconds before a started belt moves. */
+.overlay-root .countdown {
+  align-self: flex-start;
+  min-width: 9.4em;
+  padding: 0.6em 1.1em 0.75em;
+  border-radius: var(--ov-radius, 14px);
+  background: var(--ov-bg, rgba(14, 16, 22, 0.78));
+  color: var(--ov-text, #fff);
+  text-align: center;
+  animation: ov-count 0.9s ease-out;
+}
+
+.overlay-root .countdown-number {
+  font-size: 4.2em;
+  font-weight: 800;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ov-count {
+  from {
+    transform: scale(1.18);
+  }
+  to {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .overlay-root .countdown {
+    animation: none;
+  }
+}

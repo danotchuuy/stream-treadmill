@@ -161,10 +161,10 @@ export function Dashboard({ state, config, run }: TabProps) {
           <span className="row-label">Belt</span>
           <button
             className="primary"
-            disabled={!connected || moving}
+            disabled={!connected || moving || state.countdown > 0}
             onClick={() => run(() => api("POST", "/api/treadmill/start"))}
           >
-            {state.paused ? "Resume" : "Start"}
+            {state.countdown > 0 ? `Starting in ${state.countdown}…` : state.paused ? "Resume" : "Start"}
           </button>
           <button disabled={!connected || !moving} onClick={() => run(() => api("POST", "/api/treadmill/pause"))}>
             Pause

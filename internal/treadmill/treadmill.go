@@ -11,6 +11,9 @@ type Sample struct {
 	DistanceM  *float64 // machine's own running total
 	EnergyKcal *int     // machine's own running total
 	HeartRate  *int
+	// Countdown is the seconds left before the belt starts, on treadmills
+	// that count down; zero when none is running.
+	Countdown *int
 }
 
 // Info describes a connected treadmill.

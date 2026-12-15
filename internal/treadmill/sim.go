@@ -20,6 +20,10 @@ type Sim struct {
 	once          sync.Once
 	// The simulated light strip and beeper, so those controls can be tried.
 	stripOff, beepOff bool
+	// countdown is the half-second ticks left before a started belt moves,
+	// and pending the speed it then goes to.
+	countdown int
+	pending   float64
 }
 
 // NewSim starts a simulated treadmill walking at 4 km/h.
@@ -51,6 +55,12 @@ func (s *Sim) run(h Handlers) {
 		case <-t.C:
 		}
 		s.mu.Lock()
+		if s.countdown > 0 {
+			if s.countdown--; s.countdown == 0 {
+				s.target = s.pending
+			}
+		}
+		left := (s.countdown + 1) / 2
 		s.speed = approach(s.speed, s.target, 0.25)
 		s.incline = approach(s.incline, s.incT, 0.5)
 		s.distance += s.speed / 3.6 * tick.Seconds()
@@ -61,7 +71,7 @@ func (s *Sim) run(h Handlers) {
 		hr += (wantHR - hr) * 0.03
 		bpm := int(math.Round(hr))
 		if h.OnSample != nil {
-			h.OnSample(Sample{SpeedKmh: &speed, InclinePct: &incline, DistanceM: &dist, HeartRate: &bpm})
+			h.OnSample(Sample{SpeedKmh: &speed, InclinePct: &incline, DistanceM: &dist, HeartRate: &bpm, Countdown: &left})
 		}
 	}
 }
@@ -91,11 +101,12 @@ func (s *Sim) SetIncline(pct float64) error {
 
 func (s *Sim) Start() error {
 	s.mu.Lock()
-	if s.target < 0.5 {
-		s.target = 1.6 // real treadmills start at their minimum speed
+	if s.target < 0.5 && s.countdown == 0 {
+		s.pending = 1.6 // real treadmills start at their minimum speed
 		if s.resume >= 0.5 {
-			s.target = s.resume // ...or pick up where a pause left off
+			s.pending = s.resume // ...or pick up where a pause left off
 		}
+		s.countdown = 6 // ...after counting down three seconds
 	}
 	s.resume = 0
 	s.mu.Unlock()
@@ -107,14 +118,14 @@ func (s *Sim) Pause() error {
 	if s.target >= 0.5 {
 		s.resume = s.target
 	}
-	s.target = 0
+	s.target, s.countdown = 0, 0
 	s.mu.Unlock()
 	return nil
 }
 
 func (s *Sim) Stop() error {
 	s.mu.Lock()
-	s.target, s.resume = 0, 0
+	s.target, s.resume, s.countdown = 0, 0, 0
 	s.mu.Unlock()
 	return nil
 }

@@ -72,6 +72,8 @@ type State struct {
 	// MovingSec is time spent with the belt moving this session.
 	MovingSec     float64 `json:"movingSec"`
 	ViewerControl bool    `json:"viewerControl"`
+	// Countdown is the seconds left before a started belt moves; 0: none.
+	Countdown int `json:"countdown"`
 	// TestMode: what is walked does not count towards totals and records.
 	TestMode bool `json:"testMode"`
 	// Paused is true after the operator paused the belt from the app, until
@@ -319,6 +321,9 @@ func (a *App) onSample(gen int, s treadmill.Sample) {
 	}
 	a.lastSample = now
 
+	if s.Countdown != nil {
+		a.st.Countdown = *s.Countdown
+	}
 	if s.SpeedKmh != nil {
 		a.st.SpeedKmh = *s.SpeedKmh
 		// A pause or stop ends when the belt, having come to rest, moves
@@ -400,7 +405,7 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 		diag.Printf("treadmill: disconnected %s", errMsg)
 	}
 	a.st.Treadmill = DeviceState{Status: "disconnected", Error: errMsg}
-	a.st.SpeedKmh, a.st.InclinePct = 0, 0
+	a.st.SpeedKmh, a.st.InclinePct, a.st.Countdown = 0, 0, 0
 	a.st.Paused, a.halted = false, false
 	if a.hrm == nil {
 		a.setHeartRateLocked(0, 0)

@@ -203,6 +203,8 @@ export interface LiveState {
   alerts: Alert[];
   movingSec: number;
   viewerControl: boolean;
+  /** Seconds left before a started belt moves; 0 when no countdown is running. */
+  countdown: number;
   /** What is walked does not count towards totals and records. */
   testMode: boolean;
   /** Treadmills are connected with UREVO's own protocol. */

@@ -62,14 +62,28 @@ function sweep(ac: AudioContext, type: OscillatorType, from: number, to: number,
   osc.stop(at + length + 0.05);
 }
 
-/**
- * Plays an alert. `harder` picks a rising pattern (speed or incline went up)
- * or a falling one, so the direction can be heard without looking.
- */
-export function playAlert(sound: AlertSound, volume: number, harder: boolean) {
-  if (sound === "off" || volume <= 0) return;
+/** A running audio context, or the reason there is none, in words for the user. */
+async function ready(): Promise<AudioContext> {
   const ac = context();
-  if (!ac) return;
+  if (!ac) throw new Error("This window cannot play audio.");
+  if (ac.state !== "running") {
+    // resume() never settles while the browser is still waiting for a click.
+    await Promise.race([ac.resume().catch(() => {}), new Promise((r) => setTimeout(r, 1500))]);
+  }
+  if (ac.state !== "running") {
+    throw new Error("Audio is blocked until this window has been clicked. Click anywhere and try again.");
+  }
+  return ac;
+}
+
+/**
+ * Plays a built-in sound. `harder` picks a rising pattern (speed or incline
+ * went up) or a falling one, so the direction can be heard without looking.
+ * Rejects with a message for the user when nothing could be played.
+ */
+export async function playAlert(sound: AlertSound, volume: number, harder: boolean): Promise<void> {
+  if (sound === "off" || volume <= 0) return;
+  const ac = await ready();
   const t = ac.currentTime + 0.02;
   const v = Math.min(1, volume) * 0.5;
   const order = <T,>(notes: T[]) => (harder ? notes : [...notes].reverse());
@@ -95,25 +109,58 @@ export function playAlert(sound: AlertSound, volume: number, harder: boolean) {
       starts.forEach((f, i) => sweep(ac, "square", f, harder ? f * 3 : f / 3, t + i * 0.13, 0.22, v * 0.3));
       break;
     }
+    default:
+      throw new Error(`Unknown sound “${sound}”.`);
+  }
+}
+
+/** Plays one of the user's sound files. */
+async function playFile(name: string, volume: number): Promise<void> {
+  const url = await apiUrl("/api/sounds/" + encodeURIComponent(name));
+  const gain = Math.min(1, volume);
+  try {
+    // Fetched and decoded here rather than left to an <audio> element, so
+    // it plays through the same output as the built-in sounds and a missing
+    // or broken file is reported instead of staying silent.
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(res.status === 404 ? "the file is no longer there" : `the app answered ${res.status}`);
+    const data = await res.arrayBuffer();
+    const ac = await ready();
+    const buffer = await ac.decodeAudioData(data);
+    const source = ac.createBufferSource();
+    const level = ac.createGain();
+    source.buffer = buffer;
+    level.gain.value = gain;
+    source.connect(level).connect(ac.destination);
+    source.start();
+  } catch (first) {
+    // An audio element can still play some files Web Audio cannot decode.
+    try {
+      const audio = new Audio(url);
+      audio.volume = gain;
+      await audio.play();
+    } catch {
+      const why = first instanceof Error ? first.message : String(first);
+      throw new Error(`The sound file “${name}” could not be played: ${why}`);
+    }
   }
 }
 
 /**
  * Plays an action's sound: a sound file, a built-in sound, or `fallback` when
- * the action has none of its own or its file is gone.
+ * the action has none of its own. When a file cannot be played the fallback
+ * plays instead and the promise rejects with the reason.
  */
-export function playSound(sound: string, fallback: AlertSound, volume: number, harder: boolean) {
+export async function playSound(sound: string, fallback: AlertSound, volume: number, harder: boolean): Promise<void> {
   if (volume <= 0) return;
   if (!sound) return playAlert(fallback, volume, harder);
   if (!sound.startsWith(soundFile)) return playAlert(sound as AlertSound, volume, harder);
-  const missing = () => playAlert(fallback, volume, harder);
-  apiUrl("/api/sounds/" + encodeURIComponent(sound.slice(soundFile.length)))
-    .then((url) => {
-      const audio = new Audio(url);
-      audio.volume = Math.min(1, volume);
-      return audio.play();
-    })
-    .catch(missing);
+  try {
+    await playFile(sound.slice(soundFile.length), volume);
+  } catch (e) {
+    await playAlert(fallback, volume, harder).catch(() => {});
+    throw e;
+  }
 }
 
 /**
@@ -133,6 +180,9 @@ export function useAlertSound(alerts: Alert[], enabled: boolean, fallback: Alert
     const fresh = alerts.filter((a) => a.id > seen.current!);
     seen.current = newest;
     const last = fresh[fresh.length - 1];
-    if (last && enabled) playSound(last.sound ?? "", fallback, volume, last.kind !== "" || last.applied > 0);
+    if (last && enabled) {
+      // Nobody is watching for an error here; the fallback has already played.
+      playSound(last.sound ?? "", fallback, volume, last.kind !== "" || last.applied > 0).catch(() => {});
+    }
   }, [alerts, enabled, fallback, volume]);
 }

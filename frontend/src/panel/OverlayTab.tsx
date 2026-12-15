@@ -125,10 +125,10 @@ export function OverlayTab({ state, config, setConfig, run }: TabProps) {
             </select>
           </label>
           <Slider label="Volume" min={0} max={1} step={0.05} value={draft.alertVolume} show={`${Math.round(draft.alertVolume * 100)}%`} onChange={(v) => set({ alertVolume: v })} />
-          <button disabled={draft.alertSound === "off"} onClick={() => playAlert(draft.alertSound, draft.alertVolume, true)}>
+          <button disabled={draft.alertSound === "off"} onClick={() => run(() => playAlert(draft.alertSound, draft.alertVolume, true))}>
             Play “harder”
           </button>
-          <button disabled={draft.alertSound === "off"} onClick={() => playAlert(draft.alertSound, draft.alertVolume, false)}>
+          <button disabled={draft.alertSound === "off"} onClick={() => run(() => playAlert(draft.alertSound, draft.alertVolume, false))}>
             Play “easier”
           </button>
         </div>

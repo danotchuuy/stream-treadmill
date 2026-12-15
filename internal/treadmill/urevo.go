@@ -152,6 +152,11 @@ func statusSample(s urevo.Status) *Sample {
 		speed = s.SpeedKmh
 	}
 	out.SpeedKmh = &speed
+	countdown := 0
+	if s.State == urevo.Countdown {
+		countdown = s.Countdown
+	}
+	out.Countdown = &countdown
 	if s.HasSession {
 		incline, kcal := s.InclinePct, int(s.EnergyKcal)
 		out.InclinePct, out.EnergyKcal = &incline, &kcal

@@ -176,6 +176,12 @@ export function OverlayView(props: { state: LiveState; options: OverlayOptions; 
             </ol>
           </div>
         )}
+        {state.countdown > 0 && (
+          <div className="countdown" key={state.countdown}>
+            <div className="label">Starting in</div>
+            <div className="countdown-number">{state.countdown}</div>
+          </div>
+        )}
         {alerts.length > 0 && (
           <div className="alerts">
             {alerts.map((a) => (
