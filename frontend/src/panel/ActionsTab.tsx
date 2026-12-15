@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Action, ActionType, api, Config, fromUserSpeed, speedUnit, toUserSpeed } from "../api";
 import { alertSounds, playSound, soundFile } from "../sound";
-import { Card, Num, StatusDot, TabProps } from "./shared";
+import { Card, LightPicker, Num, StatusDot, TabProps } from "./shared";
 
 /** A file's contents as base64, for sending in a JSON request. */
 function readBase64(file: File): Promise<string> {
@@ -18,6 +18,7 @@ const typeLabels: Record<ActionType, string> = {
   speed_set: "Set speed to",
   incline_delta: "Change incline by",
   incline_set: "Set incline to",
+  light: "Set the lights to",
 };
 
 export function ActionsTab({ state, config, setConfig, run }: TabProps) {
@@ -48,6 +49,7 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         onSub: false,
         raidMin: 0,
         hypeLevel: 0,
+        light: { effect: 1, color: "#ff0000" },
         sound: "",
       },
     ]);
@@ -92,9 +94,12 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
         to refuse. Twitch only displays cooldowns of 60 seconds or more. On Twitch an action can also be set off by
         bits, gifted subs, a subscription, an incoming raid, or a hype train reaching a level (once per train; make
         one action per level to have it build up); those follow the same safety rules but cannot be refunded when refused.
+        With a UREVO treadmill connected in UREVO mode (Devices tab), an action can change the treadmill’s lights
+        instead of the belt; with “Undo after” set, the lights go back to your own setting afterwards.
       </p>
       {draft.map((a) => {
         const isSpeed = a.type.startsWith("speed");
+        const isLight = a.type === "light";
         const status = state.actions[a.id];
         return (
           <Card
@@ -126,7 +131,15 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
             <div className="row">
               <label className="field">
                 Effect
-                <select value={a.type} onChange={(e) => patch(a.id, { type: e.target.value as ActionType })}>
+                <select
+                  value={a.type}
+                  onChange={(e) => {
+                    const type = e.target.value as ActionType;
+                    // A light action needs a light setting to start from.
+                    const light = type === "light" && !a.light?.effect ? { effect: 1, color: "#ff0000" } : a.light;
+                    patch(a.id, { type, light });
+                  }}
+                >
                   {Object.entries(typeLabels).map(([k, v]) => (
                     <option key={k} value={k}>
                       {v}
@@ -134,14 +147,18 @@ export function ActionsTab({ state, config, setConfig, run }: TabProps) {
                   ))}
                 </select>
               </label>
-              <label className="field">
-                {isSpeed ? speedUnit(u) : "%"}
-                <Num
-                  step={isSpeed ? 0.1 : 0.5}
-                  value={isSpeed ? toUserSpeed(a.value, u) : a.value}
-                  onChange={(v) => patch(a.id, { value: isSpeed ? fromUserSpeed(v, u) : v })}
-                />
-              </label>
+              {isLight ? (
+                <LightPicker value={a.light} onChange={(light) => patch(a.id, { light })} />
+              ) : (
+                <label className="field">
+                  {isSpeed ? speedUnit(u) : "%"}
+                  <Num
+                    step={isSpeed ? 0.1 : 0.5}
+                    value={isSpeed ? toUserSpeed(a.value, u) : a.value}
+                    onChange={(v) => patch(a.id, { value: isSpeed ? fromUserSpeed(v, u) : v })}
+                  />
+                </label>
+              )}
               <label className="field">
                 Undo after (s, 0 = never)
                 <Num value={a.durationSec} min={0} onChange={(v) => patch(a.id, { durationSec: Math.round(v) })} />

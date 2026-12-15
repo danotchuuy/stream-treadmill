@@ -43,3 +43,17 @@ type Device interface {
 	Stop() error
 	Close() error
 }
+
+// Lights is implemented by treadmills with a light strip and a beeper that
+// can be controlled, which the standard FTMS service has no way to do.
+type Lights interface {
+	// SetLight chooses the strip's effect (a urevo.Light… value) and, for
+	// the steady colour effect, the colour.
+	SetLight(effect, r, g, b byte) error
+	// SetLightStrip and SetBeep turn the strip and the key beep on or off.
+	SetLightStrip(on bool) error
+	SetBeep(on bool) error
+	// Switches reports whether the strip and the beep are on; ok is false
+	// until the treadmill has said.
+	Switches() (strip, beep, ok bool)
+}

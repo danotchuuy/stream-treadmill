@@ -331,31 +331,16 @@ func (a *App) run(act config.Action, viewer bool, platform, user string) (Alert,
 	a.engine.cmdMu.Lock()
 	defer a.engine.cmdMu.Unlock()
 
+	if act.Type == config.LightSet {
+		return a.runLight(act, viewer, platform, user)
+	}
 	c, err := describe(act)
 	if err != nil {
 		return Alert{}, err
 	}
 	c.guarded = viewer
 	if viewer {
-		limits := a.Store.Get().Limits
-		now := time.Now()
-		a.mu.Lock()
-		switch {
-		case !a.st.ViewerControl:
-			err = errors.New("viewer control is off")
-		case !act.Enabled:
-			err = errors.New("this action is disabled")
-		case a.program != nil && a.program.prog.LockViewers:
-			err = errors.New("a workout program is running")
-		case now.Sub(a.engine.lastAny) < time.Duration(limits.CooldownSec)*time.Second:
-			err = errors.New("on cooldown")
-		// Twitch enforces the same cooldown itself, timed from the redemption
-		// rather than from when it reached us, so allow for that delay.
-		case now.Sub(a.engine.lastBy[act.ID]) < time.Duration(act.CooldownSec)*time.Second-cooldownGrace:
-			err = errors.New("this action is on cooldown")
-		}
-		a.mu.Unlock()
-		if err != nil {
+		if err := a.viewerCheck(act); err != nil {
 			return Alert{}, err
 		}
 	}
@@ -391,6 +376,30 @@ func (a *App) run(act config.Action, viewer bool, platform, user string) (Alert,
 		a.engine.reverts[r] = struct{}{}
 	}
 	return alert, nil
+}
+
+// viewerCheck refuses a viewer's action while viewers have no say or the
+// action is cooling down.
+func (a *App) viewerCheck(act config.Action) (err error) {
+	limits := a.Store.Get().Limits
+	now := time.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	switch {
+	case !a.st.ViewerControl:
+		err = errors.New("viewer control is off")
+	case !act.Enabled:
+		err = errors.New("this action is disabled")
+	case a.program != nil && a.program.prog.LockViewers:
+		err = errors.New("a workout program is running")
+	case now.Sub(a.engine.lastAny) < time.Duration(limits.CooldownSec)*time.Second:
+		err = errors.New("on cooldown")
+	// Twitch enforces the same cooldown itself, timed from the redemption
+	// rather than from when it reached us, so allow for that delay.
+	case now.Sub(a.engine.lastBy[act.ID]) < time.Duration(act.CooldownSec)*time.Second-cooldownGrace:
+		err = errors.New("this action is on cooldown")
+	}
+	return err
 }
 
 func (a *App) findAction(match func(config.Action) bool) (config.Action, bool) {

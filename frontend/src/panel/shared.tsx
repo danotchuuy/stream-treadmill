@@ -1,5 +1,5 @@
 import { ReactNode } from "react";
-import { Config, LiveState, UpdateStatus } from "../api";
+import { Config, Light, lightEffects, LiveState, UpdateStatus } from "../api";
 import type { Run } from "./main";
 
 export interface TabProps {
@@ -50,5 +50,33 @@ export function Num(props: {
         props.onChange(Number.isFinite(v) ? v : 0);
       }}
     />
+  );
+}
+
+/** Chooses a light strip effect and, for the one-colour effect, the colour. */
+export function LightPicker({ value, onChange }: { value: Light; onChange: (l: Light) => void }) {
+  return (
+    <>
+      <label className="field">
+        Lights
+        <select value={value.effect} onChange={(e) => onChange({ ...value, effect: Number(e.target.value) })}>
+          {lightEffects.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {value.effect === 1 && (
+        <label className="field">
+          Colour
+          <input
+            type="color"
+            value={/^#[0-9a-f]{6}$/i.test(value.color) ? value.color : "#ff0000"}
+            onChange={(e) => onChange({ ...value, color: e.target.value })}
+          />
+        </label>
+      )}
+    </>
   );
 }

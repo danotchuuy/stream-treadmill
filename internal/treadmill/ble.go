@@ -263,7 +263,15 @@ func connectAttempts(addr bluetooth.Address) []bluetooth.Address {
 	return []bluetooth.Address{public, random}
 }
 
-func findChars(dev bluetooth.Device, service uint16) (map[uint16]bluetooth.DeviceCharacteristic, error) {
+// findChars discovers a service and returns its characteristics among ids,
+// or among the FTMS and heart rate ones when no ids are given.
+func findChars(dev bluetooth.Device, service uint16, ids ...uint16) (map[uint16]bluetooth.DeviceCharacteristic, error) {
+	if len(ids) == 0 {
+		ids = []uint16{
+			ftms.CharTreadmillData, ftms.CharSupportedSpeedRange, ftms.CharSupportedInclination,
+			ftms.CharControlPoint, ftms.CharHeartRateMeasurement,
+		}
+	}
 	// Discover everything rather than just the wanted service, so the log
 	// shows what the device really offers when the wanted one is missing.
 	var svcs []bluetooth.DeviceService
@@ -302,10 +310,7 @@ func findChars(dev bluetooth.Device, service uint16) (map[uint16]bluetooth.Devic
 		diag.Printf("ble:   characteristic %s", c.UUID())
 	}
 	out := map[uint16]bluetooth.DeviceCharacteristic{}
-	for _, id := range []uint16{
-		ftms.CharTreadmillData, ftms.CharSupportedSpeedRange, ftms.CharSupportedInclination,
-		ftms.CharControlPoint, ftms.CharHeartRateMeasurement,
-	} {
+	for _, id := range ids {
 		want := bluetooth.New16BitUUID(id)
 		for _, c := range chars {
 			if c.UUID() == want {

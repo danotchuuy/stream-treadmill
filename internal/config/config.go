@@ -19,7 +19,16 @@ const (
 	SpeedSet     = "speed_set"
 	InclineDelta = "incline_delta"
 	InclineSet   = "incline_set"
+	// LightSet changes the treadmill's light strip instead of the belt.
+	LightSet = "light"
 )
+
+// Light is a setting of the treadmill's light strip: an effect number
+// (see the urevo package) and, for the steady colour effect, "#rrggbb".
+type Light struct {
+	Effect int    `json:"effect"`
+	Color  string `json:"color"`
+}
 
 // Action is something a viewer can redeem. Speeds are km/h, inclines percent.
 type Action struct {
@@ -45,6 +54,8 @@ type Action struct {
 	// HypeLevel: a hype train reaching exactly this level.
 	RaidMin   int `json:"raidMin"`
 	HypeLevel int `json:"hypeLevel"`
+	// Light is what a LightSet action sets the light strip to.
+	Light Light `json:"light"`
 	// Sound is what the overlay plays when the action runs: "" for the
 	// overlay's own alert sound, one of AlertSounds, or "file:" and the
 	// name of a sound file the user added.
@@ -208,6 +219,9 @@ type Devices struct {
 	AutoReconnect bool `json:"autoReconnect"`
 	// NoRetry turns off reconnecting by itself after a dropped connection.
 	NoRetry bool `json:"noRetry"`
+	// Urevo connects to the treadmill with UREVO's own protocol instead of
+	// FTMS, which adds control of its lights and beeper.
+	Urevo bool `json:"urevo"`
 }
 
 type Twitch struct {
@@ -259,6 +273,9 @@ type Config struct {
 	// TriggerKey is the secret in the trigger links other tools call to
 	// run an action. Created on first start.
 	TriggerKey string `json:"triggerKey"`
+	// Light is the light strip setting last chosen in the app; the
+	// treadmill does not report its own.
+	Light Light `json:"light"`
 }
 
 const DefaultPort = 47821
@@ -275,6 +292,7 @@ func Default() Config {
 		Profile:  Profile{WeightKg: 75, MaxHeartRate: 180},
 		Cooldown: Cooldown{DurationSec: 180, EndSpeedKmh: 1.5 * kmPerMile, StopAtEnd: true},
 		Strava:   Strava{SportType: "Walk"},
+		Light:    Light{Effect: 1, Color: "#2b73ff"},
 		Programs: []Program{{
 			ID: "intervals", Name: "Walk intervals", Rounds: 4,
 			Steps: []ProgramStep{

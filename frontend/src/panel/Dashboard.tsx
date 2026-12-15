@@ -10,7 +10,8 @@ import {
   toUserElevation,
   toUserSpeed,
 } from "../api";
-import { Card, TabProps } from "./shared";
+import { useEffect, useState } from "react";
+import { Card, LightPicker, TabProps } from "./shared";
 
 function Tile({ label, value, unit, tone }: { label: string; value: string; unit?: string; tone?: string }) {
   return (
@@ -21,6 +22,37 @@ function Tile({ label, value, unit, tone }: { label: string; value: string; unit
         {unit && <span className="tile-unit">{unit}</span>}
       </div>
     </div>
+  );
+}
+
+function LightsCard({ state, run }: Pick<TabProps, "state" | "run">) {
+  const l = state.lights;
+  const [draft, setDraft] = useState({ effect: l.effect, color: l.color });
+  useEffect(() => setDraft({ effect: l.effect, color: l.color }), [l.effect, l.color]);
+  const dirty = draft.effect !== l.effect || (draft.effect === 1 && draft.color !== l.color);
+  const flip = (which: "strip" | "beep", on: boolean) => run(() => api("POST", `/api/lights/${which}`, { on }));
+  return (
+    <Card title="Treadmill lights">
+      <div className="row">
+        <LightPicker value={draft} onChange={setDraft} />
+        <button className={dirty ? "primary" : undefined} onClick={() => run(() => api("POST", "/api/lights", draft))}>
+          Set lights
+        </button>
+        <span className="grow" />
+        <label className="check">
+          <input type="checkbox" checked={l.strip} disabled={!l.known} onChange={(e) => flip("strip", e.target.checked)} />
+          Light strip on
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={l.beep} disabled={!l.known} onChange={(e) => flip("beep", e.target.checked)} />
+          Key beep on
+        </label>
+      </div>
+      <p className="hint">
+        The treadmill does not say which colour it is showing, so this is what the app last set. A viewer action
+        that changes the lights for a set time goes back to this setting afterwards.
+      </p>
+    </Card>
   );
 }
 
@@ -174,6 +206,8 @@ export function Dashboard({ state, config, run }: TabProps) {
           session” files the session under History and zeroes its distance, time, calories and climb.
         </p>
       </Card>
+
+      {state.lights.available && <LightsCard state={state} run={run} />}
 
       <Card title="Program">
         {state.program ? (

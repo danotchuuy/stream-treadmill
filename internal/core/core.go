@@ -84,6 +84,10 @@ type State struct {
 	// SessionID identifies the session in progress in the history; 0
 	// before the first step.
 	SessionID int64 `json:"sessionId"`
+	// UrevoMode: treadmills are connected with UREVO's own protocol.
+	UrevoMode bool `json:"urevoMode"`
+	// Lights describes the treadmill's light strip and beeper.
+	Lights LightState `json:"lights"`
 	// AutoReconnect: connect to the remembered devices when the app starts.
 	AutoReconnect bool `json:"autoReconnect"`
 	// RetryOnDrop: reconnect by itself after a dropped connection.
@@ -101,11 +105,12 @@ type State struct {
 }
 
 type App struct {
-	Store   *config.Store
-	History *history.Store
-	Twitch  *twitch.Client
-	Kick    *kick.Client
-	ble     *treadmill.BLE
+	lightBack *lightRevert // guarded by mu
+	Store     *config.Store
+	History   *history.Store
+	Twitch    *twitch.Client
+	Kick      *kick.Client
+	ble       *treadmill.BLE
 
 	mu   sync.Mutex
 	st   State
@@ -271,6 +276,12 @@ func (a *App) Snapshot() State {
 	s.Units, s.Overlay, s.TestMode = cfg.Units, cfg.Overlay, cfg.TestMode
 	s.Treadmill.Remembered, s.HRM.Remembered = cfg.Devices.Treadmill.Name, cfg.Devices.HRM.Name
 	s.AutoReconnect, s.RetryOnDrop = cfg.Devices.AutoReconnect, !cfg.Devices.NoRetry
+	s.UrevoMode = cfg.Devices.Urevo
+	s.Lights = LightState{Effect: cfg.Light.Effect, Color: cfg.Light.Color}
+	if l, ok := a.dev.(treadmill.Lights); ok {
+		s.Lights.Available = true
+		s.Lights.Strip, s.Lights.Beep, s.Lights.Known = l.Switches()
+	}
 	if !a.sess.start.IsZero() {
 		s.SessionID = a.sess.start.UnixMilli()
 	}
@@ -382,6 +393,7 @@ func (a *App) dropTreadmillLocked(errMsg string) treadmill.Device {
 	a.lastSample, a.lastDevDist, a.devDistSeen = time.Time{}, nil, false
 	a.lastDevEnergy, a.devEnergySeen = nil, false
 	a.cancelRevertsLocked()
+	a.cancelLightRevertLocked()
 	a.engine.reset()
 	a.endProgramLocked("ended: the treadmill disconnected")
 	if dev != nil || errMsg != "" {
@@ -451,7 +463,11 @@ func (a *App) connectTreadmill(address, name string, reconnect bool, attempt int
 		if address == "" {
 			dev = treadmill.NewSim(h)
 		} else {
-			dev, err = a.ble.ConnectTreadmill(address, name, reconnect, h)
+			if a.Store.Get().Devices.Urevo {
+				dev, err = a.ble.ConnectUrevo(address, name, reconnect, h)
+			} else {
+				dev, err = a.ble.ConnectTreadmill(address, name, reconnect, h)
+			}
 			if err == nil {
 				a.remember("treadmill", name, address)
 			}
@@ -626,6 +642,13 @@ func (a *App) SetRetryOnDrop(on bool) error {
 func (a *App) RestoreTotal(m float64) {
 	a.update(func(st *State) { st.TotalDistanceM = m })
 	a.saveTotal()
+}
+
+// SetUrevoMode chooses the protocol for the next treadmill connection.
+func (a *App) SetUrevoMode(on bool) error {
+	err := a.Store.Update(func(c *config.Config) { c.Devices.Urevo = on })
+	a.Notify()
+	return err
 }
 
 // SetAutoReconnect chooses whether remembered devices connect at start-up.

@@ -18,6 +18,8 @@ type Sim struct {
 	resume        float64 // speed to return to after a pause
 	stop          chan struct{}
 	once          sync.Once
+	// The simulated light strip and beeper, so those controls can be tried.
+	stripOff, beepOff bool
 }
 
 // NewSim starts a simulated treadmill walking at 4 km/h.
@@ -120,4 +122,26 @@ func (s *Sim) Stop() error {
 func (s *Sim) Close() error {
 	s.once.Do(func() { close(s.stop) })
 	return nil
+}
+
+func (s *Sim) SetLight(effect, r, g, b byte) error { return nil }
+
+func (s *Sim) SetLightStrip(on bool) error {
+	s.mu.Lock()
+	s.stripOff = !on
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Sim) SetBeep(on bool) error {
+	s.mu.Lock()
+	s.beepOff = !on
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *Sim) Switches() (strip, beep, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.stripOff, !s.beepOff, true
 }

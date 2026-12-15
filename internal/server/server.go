@@ -270,6 +270,10 @@ func validate(c *config.Config) error {
 		}
 		switch a.Type {
 		case config.SpeedDelta, config.SpeedSet, config.InclineDelta, config.InclineSet:
+		case config.LightSet:
+			if _, _, _, _, err := core.ParseLight(a.Light); err != nil {
+				return fmt.Errorf("action %q: %v", a.Name, err)
+			}
 		default:
 			return fmt.Errorf("action %q has an unknown type", a.Name)
 		}
@@ -737,6 +741,49 @@ func (s *Server) Handler() http.Handler {
 			return err
 		}
 		if err := app.Forget(in.Kind); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/devices/urevo", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			Enabled bool `json:"enabled"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.SetUrevoMode(in.Enabled); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/lights", func(w http.ResponseWriter, r *http.Request) error {
+		var in config.Light
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		if err := app.SetLight(in); err != nil {
+			return err
+		}
+		return ok(w)
+	})
+	handle("POST /api/lights/{which}", func(w http.ResponseWriter, r *http.Request) error {
+		var in struct {
+			On bool `json:"on"`
+		}
+		if err := readJSON(r, &in); err != nil {
+			return err
+		}
+		var err error
+		switch r.PathValue("which") {
+		case "strip":
+			err = app.SetLightStrip(in.On)
+		case "beep":
+			err = app.SetBeep(in.On)
+		default:
+			err = errors.New("unknown switch")
+		}
+		if err != nil {
 			return err
 		}
 		return ok(w)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/danotchuuy/stream-treadmill/internal/config"
 	"github.com/danotchuuy/stream-treadmill/internal/diag"
+	"github.com/danotchuuy/stream-treadmill/internal/treadmill"
 )
 
 // ActionStatus says whether viewers can use an action right now.
@@ -29,6 +30,12 @@ func (a *App) actionStatusLocked(act config.Action, limits config.Limits) Action
 		return no("the treadmill is not connected")
 	case a.program != nil && a.program.prog.LockViewers:
 		return no("a workout program is running")
+	}
+	if act.Type == config.LightSet {
+		if _, ok := a.dev.(treadmill.Lights); !ok {
+			return no(errNoLights)
+		}
+		return ActionStatus{Available: true}
 	}
 	c, err := describe(act)
 	c.guarded = true

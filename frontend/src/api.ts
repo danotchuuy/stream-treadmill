@@ -36,8 +36,8 @@ export interface Alert {
   atMs: number;
   /** When a timed effect ends; 0 for a lasting change. */
   endsMs: number;
-  /** "" for a viewer action; "goal" or "record" alerts carry only `text`. */
-  kind: "" | "goal" | "record";
+  /** "" for a speed or incline action; "goal", "record" and "light" alerts carry only `text`. */
+  kind: "" | "goal" | "record" | "light";
   text: string;
   /** The action's own sound; see `Action.sound`. */
   sound: string;
@@ -205,6 +205,9 @@ export interface LiveState {
   viewerControl: boolean;
   /** What is walked does not count towards totals and records. */
   testMode: boolean;
+  /** Treadmills are connected with UREVO's own protocol. */
+  urevoMode: boolean;
+  lights: LightState;
   /** Connect to the remembered devices when the app starts. */
   autoReconnect: boolean;
   /** Reconnect by itself after a dropped connection. */
@@ -226,7 +229,30 @@ export interface LiveState {
   overlay: OverlayOptions;
 }
 
-export type ActionType = "speed_delta" | "speed_set" | "incline_delta" | "incline_set";
+export type ActionType = "speed_delta" | "speed_set" | "incline_delta" | "incline_set" | "light";
+
+/** A setting of the treadmill's light strip. The colour ("#rrggbb") only matters for effect 1. */
+export interface Light {
+  effect: number;
+  color: string;
+}
+
+export const lightEffects: { id: number; label: string }[] = [
+  { id: 1, label: "One colour" },
+  { id: 3, label: "Rainbow" },
+  { id: 4, label: "Colour gradient" },
+  { id: 7, label: "Follow the running belt" },
+];
+
+/** What the app knows about the treadmill's light strip and beeper. */
+export interface LightState extends Light {
+  /** The connected treadmill's lights can be controlled. */
+  available: boolean;
+  strip: boolean;
+  beep: boolean;
+  /** False until the treadmill has reported the two switches. */
+  known: boolean;
+}
 
 export interface Action {
   id: string;
@@ -245,6 +271,8 @@ export interface Action {
   onSub: boolean;
   raidMin: number;
   hypeLevel: number;
+  /** What a "light" action sets the light strip to. */
+  light: Light;
   /** "" for the overlay's alert sound, an `AlertSound`, or "file:" + a sound file's name. */
   sound: string;
 }

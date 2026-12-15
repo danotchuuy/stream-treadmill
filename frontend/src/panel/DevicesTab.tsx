@@ -126,6 +126,14 @@ export function DevicesTab(props: TabProps) {
       <label className="check">
         <input
           type="checkbox"
+          checked={props.state.urevoMode}
+          onChange={(e) => props.run(() => api("POST", "/api/devices/urevo", { enabled: e.target.checked }))}
+        />
+        UREVO mode: connect with UREVO’s own protocol (adds the light strip and beeper)
+      </label>
+      <label className="check">
+        <input
+          type="checkbox"
           checked={props.state.autoReconnect}
           onChange={(e) => props.run(() => api("POST", "/api/devices/auto-reconnect", { enabled: e.target.checked }))}
         />
@@ -145,6 +153,14 @@ export function DevicesTab(props: TabProps) {
         broadcasting. Connecting never moves the belt. After a dropped
         connection the app keeps trying for about twenty minutes, a little less often each time; viewer rewards stay
         hidden until the treadmill is back.
+      </p>
+      <p className="hint">
+        UREVO mode is for UREVO treadmills and was worked out on a URTM064. It applies from the next time the treadmill
+        connects, so disconnect and reconnect after changing it. With it on, the Dashboard gains light controls and
+        actions can change the lights; speed, incline, start, pause and stop work as before, and stopping takes a
+        few seconds because the belt is paused first. The treadmill does not report distance finely in this mode, so
+        the app works it out from the speed. If connecting fails with it on, turn it off: the standard connection
+        works with any FTMS treadmill.
       </p>
       <p className="hint">
         Without a separate monitor, heart rate comes from the treadmill when it reports one (hand grips or a paired strap).

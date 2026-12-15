@@ -174,6 +174,12 @@ Notes:
 - Distance is tracked two ways: the session distance, cleared by "Reset session" on the Dashboard, and a lifetime
   total that is saved every 30 seconds and survives restarts (reset under Settings). Walking on the simulated
   treadmill does not count towards the total.
+- **UREVO mode** (Devices tab) connects to a UREVO treadmill with UREVO's own protocol instead of the standard
+  FTMS one. It adds control of the light strip (one colour, rainbow, colour gradient, follow the belt) and the key
+  beep on the Dashboard, and actions of the type "Set the lights to", so a reward can turn the treadmill red for a
+  minute. It was worked out from a URTM064 and has not been tried on other models; the standard connection keeps
+  working for any FTMS treadmill. A treadmill speaks one protocol per connection, so change the setting while
+  disconnected.
 - **Test mode** (Settings) is for trying things on the real treadmill: while it is on, what you walk is not added
   to the lifetime distance, records, streaks or History charts and is not uploaded to Strava by itself. The
   sessions still appear in the History list, marked "test".

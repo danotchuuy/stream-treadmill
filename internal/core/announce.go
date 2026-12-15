@@ -60,6 +60,10 @@ func (a *App) announceActionLocked(al Alert) {
 	if who == "" {
 		who = "Someone"
 	}
+	if al.Kind == AlertLight {
+		a.announceLocked(fmt.Sprintf("%s used %s and changed the treadmill's lights.", who, al.Action))
+		return
+	}
 	what, dir := "speed", "up"
 	amount := speedText(max(al.Applied, -al.Applied), cfg.Units)
 	if al.Incline {
