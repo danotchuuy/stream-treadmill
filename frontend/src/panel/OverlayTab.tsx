@@ -84,6 +84,12 @@ export function OverlayTab({ state, config, setConfig, run }: TabProps) {
         <div className={dark ? "preview dark" : "preview"}>
           <OverlayView state={state} options={draft} />
         </div>
+        {state.overlayHidden && (
+          <p className="warn-text">
+            The overlay is hidden on your stream right now.{" "}
+            <button onClick={() => run(() => api("POST", "/api/overlay/hidden", { hidden: false }))}>Show it</button>
+          </p>
+        )}
         <p className="hint">
           Live data, your unsaved changes. The backdrop stands in for your stream; the real overlay is transparent.
           OBS updates as soon as you save.

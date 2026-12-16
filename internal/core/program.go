@@ -334,6 +334,8 @@ func (a *App) RunCommand(cmd string) error {
 	case "viewerControl":
 		a.SetViewerControl(!a.Snapshot().ViewerControl)
 		return nil
+	case "overlay":
+		return a.SetOverlayHidden(!a.Store.Get().OverlayHidden)
 	}
 	return fmt.Errorf("unknown command %q", cmd)
 }

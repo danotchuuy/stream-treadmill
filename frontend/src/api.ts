@@ -207,6 +207,8 @@ export interface LiveState {
   countdown: number;
   /** What is walked does not count towards totals and records. */
   testMode: boolean;
+  /** The overlay page shows nothing for now; its sounds still play. */
+  overlayHidden: boolean;
   /** Treadmills are connected with UREVO's own protocol. */
   urevoMode: boolean;
   lights: LightState;

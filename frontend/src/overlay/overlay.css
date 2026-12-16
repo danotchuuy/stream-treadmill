@@ -12,6 +12,13 @@
   padding: 0.75em;
   color: var(--ov-text, #fff);
   --ov-accent: #9478ff;
+  transition: opacity 0.3s ease;
+}
+
+/* Hidden from the control panel: faded out, still in place. */
+.overlay-root.overlay-hidden {
+  opacity: 0;
+  pointer-events: none;
 }
 
 .overlay {

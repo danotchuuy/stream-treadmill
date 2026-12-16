@@ -7,6 +7,25 @@ import (
 	"github.com/danotchuuy/stream-treadmill/internal/treadmill"
 )
 
+func TestOverlayHidden(t *testing.T) {
+	a, _ := newTestApp(t, 3)
+	if a.Snapshot().OverlayHidden {
+		t.Fatal("the overlay starts hidden")
+	}
+	if err := a.RunCommand("overlay"); err != nil {
+		t.Fatal(err)
+	}
+	if !a.Snapshot().OverlayHidden || !a.Store.Get().OverlayHidden {
+		t.Fatal("the command did not hide the overlay")
+	}
+	if err := a.SetOverlayHidden(false); err != nil {
+		t.Fatal(err)
+	}
+	if a.Snapshot().OverlayHidden {
+		t.Fatal("the overlay stayed hidden")
+	}
+}
+
 func TestTestMode(t *testing.T) {
 	a, _ := newTestApp(t, 3)
 	speed := 5.0

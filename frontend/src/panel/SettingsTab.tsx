@@ -30,6 +30,7 @@ const hotkeyLabels: Record<string, string> = {
   inclineDown: "Lower the incline one step",
   viewerControl: "Turn viewer control on or off",
   cooldown: "Start the cool-down",
+  overlay: "Show or hide the overlay",
 };
 
 /** The key part of a combination, from a keyboard event; "" if unsupported. */

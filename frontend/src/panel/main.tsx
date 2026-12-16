@@ -65,6 +65,17 @@ function App() {
             </button>
           ))}
         </nav>
+        <label
+          className={state.overlayHidden ? "arm" : "arm on"}
+          title="Show or hide the overlay on your stream. Sounds keep playing while it is hidden."
+        >
+          <input
+            type="checkbox"
+            checked={!state.overlayHidden}
+            onChange={(e) => run(() => api("POST", "/api/overlay/hidden", { hidden: !e.target.checked }))}
+          />
+          Overlay {state.overlayHidden ? "hidden" : "shown"}
+        </label>
         <label className={state.viewerControl ? "arm on" : "arm"} title="Allow viewers to control the treadmill">
           <input
             type="checkbox"

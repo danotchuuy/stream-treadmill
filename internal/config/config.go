@@ -258,6 +258,9 @@ type Config struct {
 	// TestMode keeps what is walked out of the lifetime distance, records,
 	// streaks and automatic uploads, for trying things on the real treadmill.
 	TestMode bool `json:"testMode"`
+	// OverlayHidden takes the overlay off the stream without touching the
+	// OBS source; its sounds keep playing.
+	OverlayHidden bool `json:"overlayHidden"`
 	// CloseToTray keeps the app running in the notification area when its
 	// window is closed.
 	CloseToTray bool `json:"closeToTray"`

@@ -10,7 +10,7 @@ import (
 )
 
 // Commands are the names a key combination can be bound to.
-var Commands = []string{"start", "pause", "stop", "speedUp", "speedDown", "inclineUp", "inclineDown", "viewerControl", "cooldown"}
+var Commands = []string{"start", "pause", "stop", "speedUp", "speedDown", "inclineUp", "inclineDown", "viewerControl", "cooldown", "overlay"}
 
 // Modifier bits, as RegisterHotKey takes them.
 const (

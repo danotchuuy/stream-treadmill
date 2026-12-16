@@ -94,9 +94,10 @@ function ProgramBox({ state }: { state: LiveState }) {
 
 /**
  * The overlay itself. Used by the OBS page and by the editor's preview;
- * only the OBS page passes `sound`, so the editor stays quiet.
+ * only the OBS page passes `sound`, so the editor stays quiet. `hidden`
+ * fades everything out but leaves the sounds playing.
  */
-export function OverlayView(props: { state: LiveState; options: OverlayOptions; sound?: boolean }) {
+export function OverlayView(props: { state: LiveState; options: OverlayOptions; sound?: boolean; hidden?: boolean }) {
   const { state, options: o } = props;
   useAlertSound(state.alerts, !!props.sound, o.showAlerts ? o.alertSound : "off", o.alertVolume);
   const u = state.units;
@@ -120,7 +121,7 @@ export function OverlayView(props: { state: LiveState; options: OverlayOptions; 
   return (
     <>
       {o.customCss && <style>{o.customCss}</style>}
-      <div className="overlay-root" style={style}>
+      <div className={props.hidden ? "overlay-root overlay-hidden" : "overlay-root"} style={style}>
         <div className={`overlay ${o.layout} ${o.showLabels ? "" : "no-labels"}`}>
           {o.showSpeed && (
             <Stat id="speed" label="Speed" value={toUserSpeed(state.speedKmh, u).toFixed(1)} unit={speedUnit(u)} />

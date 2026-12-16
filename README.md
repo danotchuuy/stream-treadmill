@@ -59,7 +59,9 @@ The Devices tab has a **simulated treadmill**, so everything except real Bluetoo
    same safety rules as rewards but cannot be refunded.
 5. **OBS:** add a Browser source pointing at `http://127.0.0.1:47821/overlay`. The Overlay tab chooses what it shows
    (speed, pace, session distance, incline, climb, heart rate, calories, moving time, lifetime distance) and how it
-   looks (layout, font, size, colours, opacity, corners, spacing, plus optional custom CSS), with a live preview. It
+   looks (layout, font, size, colours, opacity, corners, spacing, plus optional custom CSS), with a live preview. The
+   **Overlay shown/hidden** switch at the top of the app (also a keyboard shortcut) fades the overlay off the stream
+   and back without touching OBS; its sounds keep playing while it is hidden. It
    can also announce each viewer action with a countdown until a timed one is undone, show a progress bar towards a
    distance goal, colour the heart rate by zone, show the running program and a leaderboard of the viewers with the
    most actions, and play a sound with each alert (rising when it gets harder, falling when easier). Each action

@@ -76,6 +76,8 @@ type State struct {
 	Countdown int `json:"countdown"`
 	// TestMode: what is walked does not count towards totals and records.
 	TestMode bool `json:"testMode"`
+	// OverlayHidden: the overlay page shows nothing for now.
+	OverlayHidden bool `json:"overlayHidden"`
 	// Paused is true after the operator paused the belt from the app, until
 	// it is started or stopped again or the treadmill disconnects.
 	Paused bool          `json:"paused"`
@@ -276,6 +278,7 @@ func (a *App) Snapshot() State {
 	s.HRZone = heartRateZone(s.HeartRate, cfg.Profile.MaxHeartRate)
 	s.Scan.Devices = append([]treadmill.Found{}, a.st.Scan.Devices...)
 	s.Units, s.Overlay, s.TestMode = cfg.Units, cfg.Overlay, cfg.TestMode
+	s.OverlayHidden = cfg.OverlayHidden
 	s.Treadmill.Remembered, s.HRM.Remembered = cfg.Devices.Treadmill.Name, cfg.Devices.HRM.Name
 	s.AutoReconnect, s.RetryOnDrop = cfg.Devices.AutoReconnect, !cfg.Devices.NoRetry
 	s.UrevoMode = cfg.Devices.Urevo
@@ -723,6 +726,18 @@ func (a *App) SetTestMode(on bool) error {
 	}
 	a.ResetSession()
 	if err := a.Store.Update(func(c *config.Config) { c.TestMode = on }); err != nil {
+		return err
+	}
+	a.update(func(*State) {})
+	return nil
+}
+
+// SetOverlayHidden hides the overlay on the stream or shows it again.
+func (a *App) SetOverlayHidden(hidden bool) error {
+	if a.Store.Get().OverlayHidden == hidden {
+		return nil
+	}
+	if err := a.Store.Update(func(c *config.Config) { c.OverlayHidden = hidden }); err != nil {
 		return err
 	}
 	a.update(func(*State) {})

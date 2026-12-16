@@ -10,7 +10,7 @@ function Overlay() {
   const layout = new URLSearchParams(location.search).get("layout");
   const options: OverlayOptions =
     layout === "row" || layout === "column" ? { ...state.overlay, layout } : state.overlay;
-  return <OverlayView state={state} options={options} sound />;
+  return <OverlayView state={state} options={options} sound hidden={state.overlayHidden} />;
 }
 
 createRoot(document.getElementById("root")!).render(<Overlay />);
