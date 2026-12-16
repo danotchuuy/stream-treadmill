@@ -13,6 +13,8 @@ export interface AppState {
   caloriesKcal?: number;
   movingSec: number;
   viewerControl: boolean;
+  /** The overlay is hidden on the stream; absent with app versions before 0.6.3. */
+  overlayHidden?: boolean;
   paused: boolean;
   units: "imperial" | "metric";
 }

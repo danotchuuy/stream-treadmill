@@ -1,6 +1,6 @@
 {
   "Name": "Stream Treadmill",
-  "Version": "0.3.0.0",
+  "Version": "0.4.0.0",
   "Author": "DanotChuuy",
   "Actions": [
     {
@@ -131,6 +131,22 @@
       "States": [
         {
           "Image": "imgs/actions/viewer-control/key",
+          "ShowTitle": false
+        }
+      ]
+    },
+    {
+      "Name": "Show / Hide Overlay",
+      "UUID": "com.danotchuuy.stream-treadmill.overlay",
+      "Icon": "imgs/actions/overlay/icon",
+      "Tooltip": "Hides the stream overlay or shows it again, and shows the current setting.",
+      "Controllers": [
+        "Keypad"
+      ],
+      "UserTitleEnabled": false,
+      "States": [
+        {
+          "Image": "imgs/actions/overlay/key",
           "ShowTitle": false
         }
       ]

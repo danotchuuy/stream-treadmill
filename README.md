@@ -101,7 +101,8 @@ trains in 0.3.0). Rewards keep working; the Platforms tab says to disconnect and
 ## Stream Deck plugin
 
 `streamdeck/` holds a plugin for Elgato Stream Deck (software 7.1 or newer). Install it by double-clicking
-`com.danotchuuy.stream-treadmill.streamDeckPlugin` from a release. It needs the desktop app running, and app version
+`com.danotchuuy.stream-treadmill.streamDeckPlugin` from a release; to update, do the same with the newer file and
+Stream Deck replaces the old version, keeping your keys. It needs the desktop app running, and app version
 0.1.6 or newer (0.2.0 for the Calories key).
 
 | Key | What it does |
@@ -111,6 +112,7 @@ trains in 0.3.0). Rewards keep working; the Platforms tab says to disconnect and
 | Speed Dial, Incline Dial | Stream Deck + dials: turn to change, with the value and a bar on the touch strip. Pressing the speed dial starts or pauses the belt |
 | Speed Up / Down, Incline Up / Down | One step per press (step size is set per key), inside the safety limits |
 | Viewer Control | Toggles viewer redemptions and shows ON or OFF |
+| Show / Hide Overlay | Hides the stream overlay or shows it again, and shows ON or OFF (app 0.6.3 or newer) |
 | Show Speed, Incline, Heart Rate, Distance, Moving Time, Calories, Pace | Live readouts |
 
 A key flashes its alert symbol when the app refuses a press, for example at a safety limit. When the desktop app is

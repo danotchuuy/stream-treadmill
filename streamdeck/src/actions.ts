@@ -135,6 +135,16 @@ const definitions: Definition[] = [
     press: (s) => app.post("/api/viewer-control", { enabled: !s.viewerControl }),
   },
   {
+    id: "overlay",
+    face: (s) => ({
+      label: "Overlay",
+      value: s.overlayHidden ? "OFF" : "ON",
+      detail: s.overlayHidden ? "hidden" : "shown",
+      color: s.overlayHidden ? colors.muted : colors.good,
+    }),
+    press: (s) => app.post("/api/overlay/hidden", { hidden: !s.overlayHidden }),
+  },
+  {
     id: "stat-speed",
     face: (s) => ({ label: "Speed", value: toUserSpeed(s.speedKmh, s).toFixed(1), detail: speedUnit(s) }),
   },
