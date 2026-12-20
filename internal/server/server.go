@@ -185,6 +185,13 @@ type publicConfig struct {
 	// Sounds lists the sound files the user added; read-only.
 	Sounds     []string `json:"sounds"`
 	OverlayURL string   `json:"overlayUrl"`
+	// MCP is the AI settings access; changed with POST /api/mcp only.
+	MCP struct {
+		Enabled     bool   `json:"enabled"`
+		AllowLimits bool   `json:"allowLimits"`
+		URL         string `json:"url"`
+		GuideURL    string `json:"guideUrl"`
+	} `json:"mcp"`
 }
 
 func (s *Server) publicConfig() publicConfig {
@@ -213,7 +220,37 @@ func (s *Server) publicConfig() publicConfig {
 	p.Kick.RedirectURI = s.KickRedirectURI()
 	p.OverlayURL = s.BaseURL() + "/overlay"
 	p.Sounds = s.sounds()
+	p.MCP.Enabled, p.MCP.AllowLimits = c.MCP.Enabled, c.MCP.AllowLimits
+	p.MCP.URL, p.MCP.GuideURL = s.BaseURL()+"/mcp", s.BaseURL()+"/api/guide"
 	return p
+}
+
+// saveSettings validates and stores the settings part of a publicConfig.
+func (s *Server) saveSettings(in publicConfig) error {
+	app := s.App
+	next := config.Config{
+		Units: in.Units, Limits: in.Limits, Overlay: in.Overlay, Actions: in.Actions,
+		Profile: in.Profile, Chat: in.Chat, CloseToTray: in.CloseToTray,
+		AppSound: in.AppSound, Programs: in.Programs, Hotkeys: in.Hotkeys, Cooldown: in.Cooldown,
+		Strava: config.Strava{AutoUpload: in.Strava.AutoUpload, SportType: in.Strava.SportType},
+	}
+	// Pages loaded by a build without these settings leave them out.
+	def := config.Default()
+	if next.Cooldown == (config.Cooldown{}) {
+		next.Cooldown = app.Store.Get().Cooldown
+	}
+	if next.Strava.SportType == "" {
+		next.Strava.SportType = def.Strava.SportType
+	}
+	if err := validate(&next); err != nil {
+		return err
+	}
+	if err := app.Store.Update(func(c *config.Config) { copySettings(c, &next) }); err != nil {
+		return err
+	}
+	s.ApplyHotkeys()
+	app.Notify()
+	return nil
 }
 
 // RedirectBase is where the platforms' sign-in callbacks are served.
@@ -413,31 +450,13 @@ func (s *Server) Handler() http.Handler {
 		if err := readJSON(r, &in); err != nil {
 			return err
 		}
-		next := config.Config{
-			Units: in.Units, Limits: in.Limits, Overlay: in.Overlay, Actions: in.Actions,
-			Profile: in.Profile, Chat: in.Chat, CloseToTray: in.CloseToTray,
-			AppSound: in.AppSound, Programs: in.Programs, Hotkeys: in.Hotkeys, Cooldown: in.Cooldown,
-			Strava: config.Strava{AutoUpload: in.Strava.AutoUpload, SportType: in.Strava.SportType},
-		}
-		// Pages loaded by a build without these settings leave them out.
-		def := config.Default()
-		if next.Cooldown == (config.Cooldown{}) {
-			next.Cooldown = app.Store.Get().Cooldown
-		}
-		if next.Strava.SportType == "" {
-			next.Strava.SportType = def.Strava.SportType
-		}
-		if err := validate(&next); err != nil {
+		if err := s.saveSettings(in); err != nil {
 			return err
 		}
-		if err := app.Store.Update(func(c *config.Config) { copySettings(c, &next) }); err != nil {
-			return err
-		}
-		s.ApplyHotkeys()
-		app.Notify()
 		writeJSON(w, http.StatusOK, s.publicConfig())
 		return nil
 	})
+	s.mcpRoutes(handle)
 
 	handle("POST /api/viewer-control", func(w http.ResponseWriter, r *http.Request) error {
 		var in struct {
@@ -1003,6 +1022,7 @@ func (s *Server) Handler() http.Handler {
 
 	root := http.NewServeMux()
 	root.Handle("/api/", api)
+	root.HandleFunc("/mcp", s.mcp)
 	// Pages served by this server use same-origin API calls. The desktop
 	// window serves its own bootstrap.json pointing back here.
 	root.HandleFunc("/bootstrap.json", func(w http.ResponseWriter, r *http.Request) {
@@ -1089,7 +1109,7 @@ func (s *Server) backup() backupFile {
 	c.Twitch = config.Twitch{ClientID: c.Twitch.ClientID}
 	c.Kick = config.Kick{ClientID: c.Kick.ClientID}
 	c.Strava = config.Strava{ClientID: c.Strava.ClientID, AutoUpload: c.Strava.AutoUpload, SportType: c.Strava.SportType}
-	c.TriggerKey, c.TestMode, c.OverlayHidden = "", false, false
+	c.TriggerKey, c.TestMode, c.OverlayHidden, c.MCP = "", false, false, config.MCP{}
 	b := backupFile{App: backupApp, Version: 1, Created: time.Now(), Config: c, History: s.App.History.List(), Series: map[string][]history.Point{}}
 	for _, x := range b.History {
 		if pts := s.App.History.Series(x.ID); len(pts) > 0 {

@@ -207,6 +207,8 @@ export interface LiveState {
   countdown: number;
   /** What is walked does not count towards totals and records. */
   testMode: boolean;
+  /** Goes up when settings change outside the control panel. */
+  configRev: number;
   /** The overlay page shows nothing for now; its sounds still play. */
   overlayHidden: boolean;
   /** Treadmills are connected with UREVO's own protocol. */
@@ -310,6 +312,8 @@ export interface Config {
   /** Trigger link without the action: append an action ID and "?key=" + triggerKey. */
   triggerUrl: string;
   triggerKey: string;
+  /** AI assistant access (the MCP server); changed with POST /api/mcp. */
+  mcp: { enabled: boolean; allowLimits: boolean; url: string; guideUrl: string };
   /** Names of the sound files the user added; read-only. */
   sounds: string[];
   closeToTray: boolean;

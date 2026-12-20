@@ -36,9 +36,12 @@ function App() {
     }
   }, []);
 
+  // Loaded at start, and again when something other than this window
+  // (an AI assistant) changed the settings.
+  const configRev = state?.configRev ?? 0;
   useEffect(() => {
     run(async () => setConfig(await api<Config>("GET", "/api/config")));
-  }, [run]);
+  }, [run, configRev]);
 
   // The alert sound for the person on the treadmill; the overlay has its own.
   const chosen = config?.overlay.alertSound ?? "off";

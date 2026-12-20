@@ -76,6 +76,9 @@ type State struct {
 	Countdown int `json:"countdown"`
 	// TestMode: what is walked does not count towards totals and records.
 	TestMode bool `json:"testMode"`
+	// ConfigRev goes up when settings change outside the control panel,
+	// which then loads them again.
+	ConfigRev int `json:"configRev"`
 	// OverlayHidden: the overlay page shows nothing for now.
 	OverlayHidden bool `json:"overlayHidden"`
 	// Paused is true after the operator paused the belt from the app, until
@@ -250,6 +253,15 @@ func (a *App) update(fn func(*State)) {
 	fn(&a.st)
 	a.notifyLocked()
 	a.mu.Unlock()
+}
+
+// SettingsChanged records a settings change made outside the control
+// panel in the activity log and tells the panel to load the settings again.
+func (a *App) SettingsChanged(by, what string) {
+	a.update(func(st *State) {
+		st.ConfigRev++
+		a.logLocked(LogEntry{Platform: by, User: "", Action: "settings", OK: true, Message: what})
+	})
 }
 
 // Notify tells subscribers that config-derived state changed.

@@ -84,6 +84,13 @@ type Program struct {
 	LockViewers bool `json:"lockViewers"`
 }
 
+// MCP is the AI settings access (see the server's /mcp endpoint).
+type MCP struct {
+	Enabled bool `json:"enabled"`
+	// AllowLimits lets the assistant change the safety limits as well.
+	AllowLimits bool `json:"allowLimits"`
+}
+
 // Limits bound everything the app will ever ask the treadmill to do.
 type Limits struct {
 	MinSpeedKmh   float64 `json:"minSpeedKmh"`
@@ -258,6 +265,8 @@ type Config struct {
 	// TestMode keeps what is walked out of the lifetime distance, records,
 	// streaks and automatic uploads, for trying things on the real treadmill.
 	TestMode bool `json:"testMode"`
+	// MCP lets an AI assistant on this PC read and change the settings.
+	MCP MCP `json:"mcp"`
 	// OverlayHidden takes the overlay off the stream without touching the
 	// OBS source; its sounds keep playing.
 	OverlayHidden bool `json:"overlayHidden"`

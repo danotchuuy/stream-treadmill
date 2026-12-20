@@ -66,6 +66,8 @@ function HotkeyInput(props: { label: string; value: string; error?: string; onCh
 
 export function SettingsTab({ state, config, setConfig, run, update, setUpdate }: TabProps) {
   const [draft, setDraft] = useState(config);
+  const setMcp = (mcp: { enabled: boolean; allowLimits: boolean }) =>
+    run(async () => setConfig(await api<Config>("POST", "/api/mcp", mcp)));
   const [diag, setDiag] = useState("");
   const [diagCopied, setDiagCopied] = useState(false);
   const loadDiag = () => run(async () => setDiag(await fetchDiagnostics()));
@@ -252,6 +254,47 @@ export function SettingsTab({ state, config, setConfig, run, update, setUpdate }
             />
           ))}
         </div>
+      </Card>
+
+      <Card title="AI assistant access">
+        <div className="row">
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={config.mcp.enabled}
+              onChange={(e) => setMcp({ enabled: e.target.checked, allowLimits: e.target.checked && config.mcp.allowLimits })}
+            />
+            Let an AI assistant on this PC read and change the settings
+          </label>
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={config.mcp.allowLimits}
+              disabled={!config.mcp.enabled}
+              onChange={(e) => setMcp({ enabled: true, allowLimits: e.target.checked })}
+            />
+            Also let it change the safety limits
+          </label>
+        </div>
+        {config.mcp.enabled && (
+          <div className="row">
+            <label className="field grow">
+              MCP server address
+              <input type="text" readOnly value={config.mcp.url} onFocus={(e) => e.target.select()} />
+            </label>
+            <button onClick={() => navigator.clipboard?.writeText(config.mcp.url)}>Copy</button>
+            <button onClick={() => openExternal(config.mcp.guideUrl)}>Read the guide</button>
+          </div>
+        )}
+        <p className="hint">
+          Off unless you turn it on. This is an MCP server for assistants such as Claude: add the address above as an
+          HTTP MCP server, for example <code>claude mcp add --transport http stream-treadmill {config.mcp.url}</code>.
+          The assistant can read the live readings and change settings (overlay, actions, programs, chat, shortcuts);
+          it has no way to start, stop or change the belt, to switch viewer control, or to see your sign-ins. Its
+          changes take effect at once and appear in the Activity list on the Dashboard as “assistant”. The guide
+          it reads, with the safety systems, is at <code>{config.mcp.guideUrl}</code>. Only programs on this PC can
+          reach it.
+        </p>
       </Card>
 
       <Card title="Test mode">

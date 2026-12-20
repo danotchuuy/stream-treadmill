@@ -95,6 +95,15 @@ set to a background GET request:
 it off. A link follows the same rules as a viewer reward (viewer control on, cooldowns, safety limits, never starts
 the belt). The key is a secret made on first start; "Make a new key" on the Actions tab retires all old links.
 
+**AI assistant access** (off by default; Settings tab): the app contains an MCP server at
+`http://127.0.0.1:47821/mcp` so that an AI assistant on the same PC, such as Claude, can read the live readings and
+change settings for you (overlay, actions, programs, cool-down, chat, shortcuts, test mode). For Claude Code:
+`claude mcp add --transport http stream-treadmill http://127.0.0.1:47821/mcp`. It has four tools: `get_guide`,
+`get_status`, `get_settings` and `update_settings`. It cannot start, stop or change the belt, set off an action,
+switch viewer control, or see sign-ins, and it cannot change the safety limits unless you tick "Also let it change
+the safety limits". Its changes show in the Activity list as "assistant". `http://127.0.0.1:47821/api/guide`
+describes, in plain text, what an assistant can do and the safety systems; it is what `get_guide` returns.
+
 A Twitch sign-in made before version 0.3.0 lacks some permissions (bits, subscriptions and chat came in 0.2.0, hype
 trains in 0.3.0). Rewards keep working; the Platforms tab says to disconnect and connect again to enable the rest.
 
