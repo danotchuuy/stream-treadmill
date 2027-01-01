@@ -9,6 +9,24 @@ On Twitch, bits, gifted subs and subscriptions can set off the same actions, and
 - **Frontend:** React + TypeScript, built with Vite (Node). One build produces the control panel and the overlay.
 - **Shell:** [Wails](https://wails.io), which puts the control panel in a native window (WebView2) inside a single `.exe`.
 
+## Screenshots
+
+The overlay as a Browser source in OBS (the page itself is transparent; the backdrop here stands in for the stream):
+
+![Stream overlay with speed, distance, incline, heart rate, calories and time, a distance goal, the top viewers and viewer action alerts](docs/screenshots/stream-overlay.png)
+
+The Dashboard:
+
+![Dashboard tab with live readings and manual belt controls](docs/screenshots/dashboard.png)
+
+| Actions | Overlay |
+| --- | --- |
+| ![Actions tab, editing a viewer reward](docs/screenshots/actions.png) | ![Overlay tab with its live preview](docs/screenshots/overlay-tab.png) |
+| **Programs** | **History** |
+| ![Programs tab with an interval workout](docs/screenshots/programs.png) | ![History tab with weekly distance and records](docs/screenshots/history.png) |
+
+Taken with the simulated treadmill and sample data.
+
 ## Build
 
 Requirements: Go 1.26+, Node 22+, and on Windows the WebView2 runtime (preinstalled on Windows 10/11). This also
